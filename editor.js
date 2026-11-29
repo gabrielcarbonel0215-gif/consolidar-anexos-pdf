@@ -2,7 +2,8 @@
   'use strict';
 
   const shared = window.__PdfShared;
-  if (!shared) return;
+  const fontEngine = window.__PdfFontEngine;
+  if (!shared || !fontEngine) return;
 
   const STROKE_PRESETS = [
     '#1C1C1E',
@@ -13,18 +14,15 @@
     '#FACC15',
   ];
 
-  const FONT_CANVAS_MAP = {
-    helvetica: 'Helvetica, Arial, sans-serif',
-    times: '"Times New Roman", Times, Georgia, serif',
-    courier: '"Courier New", Courier, monospace',
-  };
-
   const SIGN_FONT_STYLES = {
     elegant: 'italic 42px Georgia, "Times New Roman", serif',
     classic: '600 italic 38px "Times New Roman", Times, serif',
     modern: '600 36px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
     mono: '600 32px "Courier New", Courier, monospace',
   };
+
+  const MAX_SAMPLE_CACHE = 6;
+  const MAX_THUMB_CACHE = 60;
 
   const editorState = {
     sources: new Map(), // sourceId -> { id, name, pdfBytes, pdfJsDoc }
@@ -33,13 +31,15 @@
     selectedItemId: null,
     activeTool: 'select', // 'select'|'edit-text'|'text'|'sign'|'image'|'whiteout'|'annotate'|'shape'|'link'
     toolDefaults: {
-      fontFamily: 'helvetica',
+      fontFamily: 'liberation-sans',
       bold: false,
       italic: false,
       underline: false,
+      strikethrough: false,
       align: 'left',
       letterSpacing: 0,
-      fontSize: 13,
+      lineHeightMult: 1.25,
+      fontSize: 12,
       textColor: '#1C1C1E',
       opaqueBg: false,
       bgMode: 'none',
@@ -64,12 +64,11 @@
     zoomScale: 1,
     cachedPageRender: null,
     textRunsCache: new Map(), // key -> [{ x, y, w, h, fontSize, text, ... }]
-    pageOpColorsCache: new Map(), // key -> ['#RRGGBB', ...]
-    sampleCanvasCache: new Map(), // key -> { canvas, ctx, scale, visualW, visualH }
-    thumbCache: new Map(), // key -> { canvas, cssW, cssH }
+    pageVectorCache: new Map(), // key -> { horizLines, vertLines, textOps, allTextColors }
+    sampleCanvasCache: new Map(), // LRU key -> { canvas, ctx, scale, visualW, visualH }
+    thumbCache: new Map(), // LRU key -> { canvas, cssW, cssH }
     imageCache: new Map(), // dataUrl -> HTMLImageElement
-    metricsFonts: new Map(), // key -> PDFFont
-    metricsDocPromise: null,
+    thumbObserver: null,
     historyStack: [],
     redoStack: [],
     searchMatches: [],
@@ -172,6 +171,23 @@
     els.errorText.textContent = '';
   }
 
+  function lruSet(map, key, val, maxEntries) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, val);
+    while (map.size > maxEntries) {
+      const oldestKey = map.keys().next().value;
+      map.delete(oldestKey);
+    }
+  }
+
+  function lruGet(map, key) {
+    if (!map.has(key)) return undefined;
+    const val = map.get(key);
+    map.delete(key);
+    map.set(key, val);
+    return val;
+  }
+
   function getActivePage() {
     if (!editorState.activePageId) return null;
     return editorState.pages.find((p) => p.id === editorState.activePageId) || null;
@@ -243,40 +259,19 @@
     els.redoBtn.disabled = editorState.redoStack.length === 0;
   }
 
-  function getStandardFontEnum(family, bold, italic) {
-    const SF = window.PDFLib.StandardFonts;
-    if (family === 'times') {
-      if (bold && italic) return SF.TimesRomanBoldItalic;
-      if (bold) return SF.TimesRomanBold;
-      if (italic) return SF.TimesRomanItalic;
-      return SF.TimesRoman;
+  function syncZoomReadout() {
+    if (!editorState.pages.length || !getActivePage()) {
+      els.zoomFitBtn.textContent = 'Ajustar';
+      els.zoomFitBtn.title = 'Ajustar al lienzo';
+      return;
     }
-    if (family === 'courier') {
-      if (bold && italic) return SF.CourierBoldOblique;
-      if (bold) return SF.CourierBold;
-      if (italic) return SF.CourierOblique;
-      return SF.Courier;
-    }
-    if (bold && italic) return SF.HelveticaBoldOblique;
-    if (bold) return SF.HelveticaBold;
-    if (italic) return SF.HelveticaOblique;
-    return SF.Helvetica;
-  }
-
-  async function getMetricsFont(family, bold, italic) {
-    const key = `${family}|${bold ? 1 : 0}|${italic ? 1 : 0}`;
-    if (editorState.metricsFonts.has(key)) return editorState.metricsFonts.get(key);
-    if (!editorState.metricsDocPromise) {
-      editorState.metricsDocPromise = window.PDFLib.PDFDocument.create();
-    }
-    const doc = await editorState.metricsDocPromise;
-    const font = await doc.embedFont(getStandardFontEnum(family, bold, italic));
-    editorState.metricsFonts.set(key, font);
-    return font;
+    const pct = Math.round(editorState.zoomScale * 100);
+    els.zoomFitBtn.textContent = editorState.zoomMode === 'fit' ? `Ajustar (${pct}%)` : `${pct}%`;
+    els.zoomFitBtn.title = 'Clic para ajustar página completa al lienzo';
   }
 
   function wrapTextLines(text, maxWidthPt, fontSize, font) {
-    const safe = shared.sanitizeWinAnsiText(text ?? '', font);
+    const safe = fontEngine.sanitizeTextForFont(text ?? '', font);
     const paragraphs = safe.split('\n');
     const lines = [];
     const usableW = Math.max(20, maxWidthPt);
@@ -349,11 +344,21 @@
   function measureTrackedTextWidth(text, fontSize, font, letterSpacing = 0) {
     if (!text) return 0;
     const baseW = font.widthOfTextAtSize(text, fontSize);
-    if (!letterSpacing || Math.abs(letterSpacing) < 0.05 || text.length <= 1) return baseW;
+    if (!letterSpacing || Math.abs(letterSpacing) < 0.04 || text.length <= 1) return baseW;
     return Math.max(0, baseW + (text.length - 1) * letterSpacing);
   }
 
   function getTextCoverageBox(item, pad, lineCoords, boxH) {
+    if (item.textAngle && item.textAngle !== 0 && item.origCover) {
+      const dx = item.x - (item.origBoxX ?? item.x);
+      const dy = item.y - (item.origBoxY ?? item.y);
+      return {
+        x: Math.max(0, item.origCover.x + dx),
+        y: Math.max(0, item.origCover.y + dy),
+        w: item.origCover.w,
+        h: item.origCover.h,
+      };
+    }
     if (item.fromDetectedRun && lineCoords.length > 0) {
       let minX = Infinity;
       let maxX = -Infinity;
@@ -366,10 +371,11 @@
         minX = item.x;
         maxX = item.x + Math.min(item.w, 24);
       }
+      const lineMult = item.lineHeightMult || 1.25;
       const tightH =
         lineCoords.length === 1
           ? item.fontSize * 1.05 + (item.underline ? Math.max(1.5, item.fontSize * 0.18) : 1.0)
-          : boxH + (item.underline ? Math.max(2, item.fontSize * 0.22) : 1.6);
+          : boxH + (item.underline ? Math.max(2, item.fontSize * 0.22) : Math.max(1.2, item.fontSize * (lineMult - 1.15)));
       const cur = {
         x: Math.max(0, minX - 1.5),
         y: Math.max(0, item.y - 0.5),
@@ -395,9 +401,9 @@
   async function getCleanPageSampleCanvas(page) {
     const dims = getPageVisualDims(page);
     const key = `${page.sourceId || 'blank'}|${page.srcPageIndex}|${dims.totalRot}`;
-    if (editorState.sampleCanvasCache.has(key)) {
-      return editorState.sampleCanvasCache.get(key);
-    }
+    const existing = lruGet(editorState.sampleCanvasCache, key);
+    if (existing) return existing;
+
     const scale = 2;
     const cv = document.createElement('canvas');
     cv.width = Math.max(2, Math.round(dims.width * scale));
@@ -415,16 +421,24 @@
       }
     }
     const entry = { canvas: cv, ctx, scale, visualW: dims.width, visualH: dims.height };
-    editorState.sampleCanvasCache.set(key, entry);
+    lruSet(editorState.sampleCanvasCache, key, entry, MAX_SAMPLE_CACHE);
     return entry;
   }
 
-  function parseOperatorTextColors(opList) {
+  function applyMatrix2D(m, x, y) {
+    return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  }
+
+  /**
+   * Analiza el OperatorList vectorial de pdf.js respetando el estado gráfico (CTM, colores,
+   * trazos/rectángulos de subrayado y tachado, separadores verticales y posición de showText).
+   */
+  function parsePageVectorContext(opList, viewportTransform) {
     const OPS = window.pdfjsLib?.OPS;
-    if (!OPS || !opList?.fnArray) return [];
-    const stack = [];
-    let fillHex = '#000000';
-    const colors = new Set();
+    const Util = window.pdfjsLib?.Util;
+    if (!OPS || !Util || !opList?.fnArray) {
+      return { horizLines: [], vertLines: [], textOps: [], allTextColors: [] };
+    }
 
     const toNormRgbHex = (args) => {
       if (!args || args.length === 0) return null;
@@ -438,88 +452,335 @@
       return rgbToHex(arr[0] * mult, arr[1] * mult, arr[2] * mult);
     };
 
+    const parseColorOp = (fn, args) => {
+      if (fn === OPS.setFillRGBColor || fn === OPS.setStrokeRGBColor) {
+        return toNormRgbHex(args);
+      }
+      if ((fn === OPS.setFillGray || fn === OPS.setStrokeGray) && args?.length >= 1) {
+        const g = args[0] <= 1.001 ? args[0] * 255 : args[0];
+        return rgbToHex(g, g, g);
+      }
+      if ((fn === OPS.setFillCMYKColor || fn === OPS.setStrokeCMYKColor) && args?.length >= 4) {
+        const [c, m, y, k] = args;
+        return rgbToHex(255 * (1 - c) * (1 - k), 255 * (1 - m) * (1 - k), 255 * (1 - y) * (1 - k));
+      }
+      return null;
+    };
+
+    const horizLines = [];
+    const vertLines = [];
+    const textOps = [];
+    const colorsSet = new Set();
+
+    const stateStack = [];
+    let ctm = (viewportTransform || [1, 0, 0, 1, 0, 0]).slice();
+    let fillHex = '#000000';
+    let strokeHex = '#000000';
+    let lineWidth = 1;
+    let tm = [1, 0, 0, 1, 0, 0];
+    let lineX = 0;
+    let lineY = 0;
+    let leading = 0;
+
+    let pendingSegs = [];
+    let pendingRects = [];
+    let pathPts = [];
+
+    const walkSubPathOps = (subOps, coords) => {
+      if (!Array.isArray(subOps) && !ArrayBuffer.isView(subOps)) return;
+      let cx = 0;
+      let cy = 0;
+      let sx = 0;
+      let sy = 0;
+      let j = 0;
+      for (let k = 0; k < subOps.length; k += 1) {
+        const op = subOps[k] | 0;
+        if (op === OPS.moveTo) {
+          cx = coords[j++];
+          cy = coords[j++];
+          sx = cx;
+          sy = cy;
+          pathPts.push([cx, cy]);
+        } else if (op === OPS.lineTo) {
+          const nx = coords[j++];
+          const ny = coords[j++];
+          pendingSegs.push([cx, cy, nx, ny]);
+          cx = nx;
+          cy = ny;
+          pathPts.push([cx, cy]);
+        } else if (op === OPS.curveTo) {
+          j += 4;
+          cx = coords[j++];
+          cy = coords[j++];
+          pathPts.push([cx, cy]);
+        } else if (op === OPS.curveTo2 || op === OPS.curveTo3) {
+          j += 2;
+          cx = coords[j++];
+          cy = coords[j++];
+          pathPts.push([cx, cy]);
+        } else if (op === OPS.closePath) {
+          if (Math.hypot(cx - sx, cy - sy) > 0.05) {
+            pendingSegs.push([cx, cy, sx, sy]);
+          }
+          cx = sx;
+          cy = sy;
+        } else if (op === OPS.rectangle) {
+          const rx = coords[j++];
+          const ry = coords[j++];
+          const rw = coords[j++];
+          const rh = coords[j++];
+          pendingRects.push([rx, ry, rw, rh]);
+        }
+      }
+    };
+
+    const flushPaintedPath = (doStroke, doFill) => {
+      const ctmScale = Math.max(0.1, (Math.hypot(ctm[0], ctm[1]) + Math.hypot(ctm[2], ctm[3])) / 2);
+      const effLW = lineWidth * ctmScale;
+
+      const recordTransformedSeg = (p1, p2, thick, hex) => {
+        const dx = p2[0] - p1[0];
+        const dy = p2[1] - p1[1];
+        if (Math.abs(dy) <= 1.2 && Math.abs(dx) >= 4 && thick <= 4.2) {
+          horizLines.push({
+            x1: Math.min(p1[0], p2[0]),
+            x2: Math.max(p1[0], p2[0]),
+            y: (p1[1] + p2[1]) / 2,
+            thickness: thick,
+            colorHex: hex,
+          });
+        } else if (Math.abs(dx) <= 1.2 && Math.abs(dy) >= 8 && thick <= 4.2) {
+          vertLines.push({
+            x: (p1[0] + p2[0]) / 2,
+            y1: Math.min(p1[1], p2[1]),
+            y2: Math.max(p1[1], p2[1]),
+            thickness: thick,
+            colorHex: hex,
+          });
+        }
+      };
+
+      if (doStroke) {
+        for (const [x1, y1, x2, y2] of pendingSegs) {
+          recordTransformedSeg(applyMatrix2D(ctm, x1, y1), applyMatrix2D(ctm, x2, y2), effLW, strokeHex);
+        }
+        for (const [rx, ry, rw, rh] of pendingRects) {
+          const a = applyMatrix2D(ctm, rx, ry);
+          const b = applyMatrix2D(ctm, rx + rw, ry);
+          const c = applyMatrix2D(ctm, rx + rw, ry + rh);
+          const d = applyMatrix2D(ctm, rx, ry + rh);
+          recordTransformedSeg(a, b, effLW, strokeHex);
+          recordTransformedSeg(b, c, effLW, strokeHex);
+          recordTransformedSeg(c, d, effLW, strokeHex);
+          recordTransformedSeg(d, a, effLW, strokeHex);
+        }
+      }
+
+      if (doFill) {
+        for (const [rx, ry, rw, rh] of pendingRects) {
+          const pts = [
+            applyMatrix2D(ctm, rx, ry),
+            applyMatrix2D(ctm, rx + rw, ry),
+            applyMatrix2D(ctm, rx + rw, ry + rh),
+            applyMatrix2D(ctm, rx, ry + rh),
+          ];
+          const minX = Math.min(...pts.map((p) => p[0]));
+          const maxX = Math.max(...pts.map((p) => p[0]));
+          const minY = Math.min(...pts.map((p) => p[1]));
+          const maxY = Math.max(...pts.map((p) => p[1]));
+          const w = maxX - minX;
+          const h = maxY - minY;
+          if (w >= 4 && h > 0 && h <= 3.6) {
+            horizLines.push({ x1: minX, x2: maxX, y: (minY + maxY) / 2, thickness: h, colorHex: fillHex });
+          } else if (h >= 8 && w > 0 && w <= 3.6) {
+            vertLines.push({ x: (minX + maxX) / 2, y1: minY, y2: maxY, thickness: w, colorHex: fillHex });
+          }
+        }
+        if (pathPts.length >= 3 && pathPts.length <= 6 && pendingRects.length === 0) {
+          const tPts = pathPts.map(([px, py]) => applyMatrix2D(ctm, px, py));
+          const minX = Math.min(...tPts.map((p) => p[0]));
+          const maxX = Math.max(...tPts.map((p) => p[0]));
+          const minY = Math.min(...tPts.map((p) => p[1]));
+          const maxY = Math.max(...tPts.map((p) => p[1]));
+          const w = maxX - minX;
+          const h = maxY - minY;
+          if (w >= 4 && h > 0 && h <= 3.6) {
+            horizLines.push({ x1: minX, x2: maxX, y: (minY + maxY) / 2, thickness: h, colorHex: fillHex });
+          }
+        }
+      }
+
+      pendingSegs = [];
+      pendingRects = [];
+      pathPts = [];
+    };
+
     for (let i = 0; i < opList.fnArray.length; i += 1) {
       const fn = opList.fnArray[i];
       const args = opList.argsArray[i];
+
       if (fn === OPS.save) {
-        stack.push(fillHex);
+        stateStack.push({ ctm: ctm.slice(), fillHex, strokeHex, lineWidth, tm: tm.slice(), lineX, lineY, leading });
       } else if (fn === OPS.restore) {
-        if (stack.length) fillHex = stack.pop();
-      } else if (fn === OPS.setFillRGBColor) {
-        const hex = toNormRgbHex(args);
+        if (stateStack.length) {
+          const prev = stateStack.pop();
+          ctm = prev.ctm;
+          fillHex = prev.fillHex;
+          strokeHex = prev.strokeHex;
+          lineWidth = prev.lineWidth;
+          tm = prev.tm;
+          lineX = prev.lineX;
+          lineY = prev.lineY;
+          leading = prev.leading;
+        }
+      } else if (fn === OPS.transform && args?.length >= 6) {
+        ctm = Util.transform(ctm, args);
+      } else if (fn === OPS.paintFormXObjectBegin) {
+        stateStack.push({ ctm: ctm.slice(), fillHex, strokeHex, lineWidth, tm: tm.slice(), lineX, lineY, leading });
+        if (args && Array.isArray(args[0]) && args[0].length === 6) {
+          ctm = Util.transform(ctm, args[0]);
+        }
+      } else if (fn === OPS.paintFormXObjectEnd) {
+        if (stateStack.length) {
+          const prev = stateStack.pop();
+          ctm = prev.ctm;
+          fillHex = prev.fillHex;
+          strokeHex = prev.strokeHex;
+          lineWidth = prev.lineWidth;
+          tm = prev.tm;
+          lineX = prev.lineX;
+          lineY = prev.lineY;
+          leading = prev.leading;
+        }
+      } else if (fn === OPS.setLineWidth && args?.length >= 1) {
+        lineWidth = Number(args[0]) || 1;
+      } else if (fn === OPS.setFillRGBColor || fn === OPS.setFillGray || fn === OPS.setFillCMYKColor) {
+        const hex = parseColorOp(fn, args);
         if (hex) fillHex = hex;
-      } else if (fn === OPS.setFillGray && args?.length >= 1) {
-        const g = args[0] <= 1.001 ? args[0] * 255 : args[0];
-        fillHex = rgbToHex(g, g, g);
-      } else if (fn === OPS.setFillCMYKColor && args?.length >= 4) {
-        const [c, m, y, k] = args;
-        const r = 255 * (1 - c) * (1 - k);
-        const g = 255 * (1 - m) * (1 - k);
-        const b = 255 * (1 - y) * (1 - k);
-        fillHex = rgbToHex(r, g, b);
+      } else if (fn === OPS.setStrokeRGBColor || fn === OPS.setStrokeGray || fn === OPS.setStrokeCMYKColor) {
+        const hex = parseColorOp(fn, args);
+        if (hex) strokeHex = hex;
+      } else if (fn === OPS.constructPath && args?.length >= 2) {
+        walkSubPathOps(args[0], args[1]);
+      } else if (fn === OPS.moveTo && args?.length >= 2) {
+        walkSubPathOps([OPS.moveTo], args);
+      } else if (fn === OPS.lineTo && args?.length >= 2) {
+        walkSubPathOps([OPS.lineTo], args);
+      } else if (fn === OPS.rectangle && args?.length >= 4) {
+        walkSubPathOps([OPS.rectangle], args);
+      } else if (
+        fn === OPS.stroke ||
+        fn === OPS.closeStroke ||
+        fn === OPS.fill ||
+        fn === OPS.eoFill ||
+        fn === OPS.fillStroke ||
+        fn === OPS.eoFillStroke ||
+        fn === OPS.closeFillStroke ||
+        fn === OPS.closeEOFillStroke
+      ) {
+        const doStroke =
+          fn === OPS.stroke ||
+          fn === OPS.closeStroke ||
+          fn === OPS.fillStroke ||
+          fn === OPS.eoFillStroke ||
+          fn === OPS.closeFillStroke ||
+          fn === OPS.closeEOFillStroke;
+        const doFill = fn !== OPS.stroke && fn !== OPS.closeStroke;
+        flushPaintedPath(doStroke, doFill);
+      } else if (fn === OPS.endPath) {
+        pendingSegs = [];
+        pendingRects = [];
+        pathPts = [];
+      } else if (fn === OPS.beginText) {
+        tm = [1, 0, 0, 1, 0, 0];
+        lineX = 0;
+        lineY = 0;
+      } else if (fn === OPS.setTextMatrix && args?.length >= 6) {
+        tm = args.slice(0, 6);
+        lineX = 0;
+        lineY = 0;
+      } else if (fn === OPS.moveText && args?.length >= 2) {
+        lineX += Number(args[0]) || 0;
+        lineY += Number(args[1]) || 0;
+      } else if (fn === OPS.setLeading && args?.length >= 1) {
+        leading = -(Number(args[0]) || 0);
+      } else if (fn === OPS.setLeadingMoveText && args?.length >= 2) {
+        leading = Number(args[1]) || 0;
+        lineX += Number(args[0]) || 0;
+        lineY += Number(args[1]) || 0;
+      } else if (fn === OPS.nextLine) {
+        lineY += leading;
       } else if (
         fn === OPS.showText ||
         fn === OPS.showSpacedText ||
         fn === OPS.nextLineShowText ||
         fn === OPS.nextLineSetSpacingShowText
       ) {
-        colors.add(fillHex);
+        if (fn === OPS.nextLineShowText || fn === OPS.nextLineSetSpacingShowText) {
+          lineY += leading;
+        }
+        const rawPt = applyMatrix2D(tm, lineX, lineY);
+        const visPt = applyMatrix2D(ctm, rawPt[0], rawPt[1]);
+        colorsSet.add(fillHex);
+        textOps.push({ x: visPt[0], y: visPt[1], fillHex });
       }
     }
-    return Array.from(colors);
+
+    return {
+      horizLines,
+      vertLines,
+      textOps,
+      allTextColors: Array.from(colorsSet),
+    };
   }
 
-  function classifyDetectedFont(rawName, fontObj, styleObj, matrix) {
-    const candidate = fontObj?.name || rawName || '';
-    const clean = candidate.replace(/^[A-Z]{6}\+/, '').replace(/,.*$/, '').trim();
-    const low = clean.toLowerCase();
+  async function extractPageVectorContext(page) {
+    if (page.type !== 'pdf') return { horizLines: [], vertLines: [], textOps: [], allTextColors: [] };
+    const dims = getPageVisualDims(page);
+    const cacheKey = `${page.sourceId}|${page.srcPageIndex}|${dims.totalRot}`;
+    if (editorState.pageVectorCache.has(cacheKey)) {
+      return editorState.pageVectorCache.get(cacheKey);
+    }
+    const src = editorState.sources.get(page.sourceId);
+    if (!src) return { horizLines: [], vertLines: [], textOps: [], allTextColors: [] };
+    const pdfPage = await src.pdfJsDoc.getPage(page.srcPageIndex + 1);
+    const vp = pdfPage.getViewport({ scale: 1, rotation: dims.totalRot });
+    let ctxData = { horizLines: [], vertLines: [], textOps: [], allTextColors: [] };
+    try {
+      const opList = await pdfPage.getOperatorList();
+      ctxData = parsePageVectorContext(opList, vp.transform);
+    } catch {
+      // Ignorar si la página no expone OperatorList
+    }
+    editorState.pageVectorCache.set(cacheKey, ctxData);
+    return ctxData;
+  }
 
-    const bold =
-      Boolean(fontObj?.bold || fontObj?.black) ||
-      /(bold|black|heavy|semibold|demi|extrabold|ultrabold|medium|-bd\b|\bbd\b|-b\b)/i.test(clean);
-
-    let hasSkew = false;
-    if (Array.isArray(matrix) && matrix.length >= 4) {
-      const baseLen = Math.hypot(matrix[0], matrix[1]);
-      const ascLen = Math.hypot(matrix[2], matrix[3]);
-      if (baseLen > 0.001 && ascLen > 0.001) {
-        const dot = (matrix[0] * matrix[2] + matrix[1] * matrix[3]) / (baseLen * ascLen);
-        hasSkew = Math.abs(dot) > 0.05;
+  function hasVerticalBarrierBetween(vertLines, xLeft, xRight, yMid) {
+    for (const vl of vertLines) {
+      if (vl.x > xLeft && vl.x < xRight && yMid >= vl.y1 - 2 && yMid <= vl.y2 + 2) {
+        return true;
       }
     }
-    const italic =
-      Boolean(fontObj?.italic) ||
-      hasSkew ||
-      /(italic|oblique|slant|cursiv|-it\b|\bit\b|-i\b|bi\b)/i.test(clean);
+    return false;
+  }
 
-    let fontFamily = 'helvetica';
-    if (
-      fontObj?.isMonospace ||
-      styleObj?.fontFamily === 'monospace' ||
-      /(courier|consolas|monaco|menlo|mono|typewriter|code|lucida\s*console)/i.test(low)
-    ) {
-      fontFamily = 'courier';
-    } else if (
-      fontObj?.isSerifFont ||
-      styleObj?.fontFamily === 'serif' ||
-      /(times|serif|georgia|garamond|cambria|palatino|baskerville|book|century|minion|didot|bodoni|merriweather|playfair|lora|caslon)/i.test(low)
-    ) {
-      fontFamily = 'times';
+  function findNearestTextOpColor(vecCtx, x, baselineY, fontSize) {
+    if (!vecCtx?.textOps?.length) return null;
+    const tol = Math.max(18, fontSize * 1.8);
+    let best = null;
+    let bestScore = Infinity;
+    for (const op of vecCtx.textOps) {
+      const dy = Math.abs(op.y - baselineY);
+      if (dy > tol * 0.65) continue;
+      const dx = Math.abs(op.x - x);
+      const score = dy * 2.5 + dx;
+      if (dx <= Math.max(40, fontSize * 4) && score < bestScore) {
+        bestScore = score;
+        best = op.fillHex;
+      }
     }
-
-    let detectedFontName = clean || (fontFamily === 'times' ? 'Times New Roman' : fontFamily === 'courier' ? 'Courier' : 'Helvetica');
-    if (/timesnewroman|times-roman|\btimes\b/i.test(low)) detectedFontName = 'Times New Roman';
-    else if (/couriernew|\bcourier\b/i.test(low)) detectedFontName = 'Courier';
-    else if (/helvetica/i.test(low)) detectedFontName = 'Helvetica';
-    else if (/arial/i.test(low)) detectedFontName = 'Arial';
-    else {
-      detectedFontName = detectedFontName
-        .replace(/(PS)?(-?(Bold|Italic|Oblique|Regular|Medium|SemiBold|BoldItalic|BoldOblique))+(MT|PS)?$/i, '')
-        .replace(/[-_]+/g, ' ')
-        .trim() || 'Helvetica';
-    }
-
-    return { fontFamily, bold, italic, detectedFontName, rawFontName: clean };
+    return best;
   }
 
   async function extractPageTextRuns(page) {
@@ -535,14 +796,8 @@
     const pdfPage = await src.pdfJsDoc.getPage(page.srcPageIndex + 1);
     const vp = pdfPage.getViewport({ scale: 1, rotation: totalRot });
 
-    // Resolver commonObjs (fuentes) y capturar colores vectoriales de texto del operador PDF
-    try {
-      const opList = await pdfPage.getOperatorList();
-      editorState.pageOpColorsCache.set(cacheKey, parseOperatorTextColors(opList));
-    } catch {
-      editorState.pageOpColorsCache.set(cacheKey, []);
-    }
-
+    // Resolver commonObjs (fuentes) y contexto vectorial exacto de la página
+    const vecCtx = await extractPageVectorContext(page);
     const content = await pdfPage.getTextContent();
     const styles = content.styles || {};
 
@@ -550,10 +805,40 @@
     for (const item of content.items) {
       if (!item.str || !item.str.trim()) continue;
       const m = window.pdfjsLib.Util.transform(vp.transform, item.transform);
-      const fontSize = Math.max(6, Math.hypot(m[0], m[1]) || Math.hypot(m[2], m[3]) || item.height || 11);
+      const glyphScaleX = Math.hypot(m[0], m[1]) || 1;
+      const glyphScaleY = Math.hypot(m[2], m[3]) || glyphScaleX;
+      const fontSize = Math.max(6, glyphScaleX || glyphScaleY || item.height || 11);
       const roundedFs = Number((Math.round(fontSize * 2) / 2).toFixed(1));
-      const w = Math.max(8, item.width || roundedFs * item.str.length * 0.55);
-      const h = roundedFs * 1.24;
+      const advW = Math.max(8, item.width || roundedFs * item.str.length * 0.55);
+
+      const rawDeg = (Math.atan2(m[1], m[0]) * 180) / Math.PI;
+      const normDeg = ((rawDeg % 360) + 360) % 360;
+      const textAngle = (Math.round(normDeg / 90) * 90) % 360;
+
+      const ux = m[0] / glyphScaleX;
+      const uy = m[1] / glyphScaleX;
+      const ax = m[2] / glyphScaleY;
+      const ay = m[3] / glyphScaleY;
+
+      let boxX = m[4];
+      let boxY = m[5] - roundedFs * 0.96;
+      let boxW = advW;
+      let boxH = roundedFs * 1.24;
+
+      if (textAngle !== 0) {
+        const corners = [
+          [m[4] - ax * roundedFs * 0.24, m[5] - ay * roundedFs * 0.24],
+          [m[4] + ux * advW - ax * roundedFs * 0.24, m[5] + uy * advW - ay * roundedFs * 0.24],
+          [m[4] + ax * roundedFs * 0.96, m[5] + ay * roundedFs * 0.96],
+          [m[4] + ux * advW + ax * roundedFs * 0.96, m[5] + uy * advW + ay * roundedFs * 0.96],
+        ];
+        const xs = corners.map((c) => c[0]);
+        const ys = corners.map((c) => c[1]);
+        boxX = Math.min(...xs);
+        boxY = Math.min(...ys);
+        boxW = Math.max(8, Math.max(...xs) - boxX);
+        boxH = Math.max(8, Math.max(...ys) - boxY);
+      }
 
       let fontObj = null;
       if (item.fontName && pdfPage.commonObjs) {
@@ -565,46 +850,73 @@
           fontObj = null;
         }
       }
-      const fontInfo = classifyDetectedFont(item.fontName, fontObj, styles[item.fontName], m);
+      const fontInfo = fontEngine.classifyPdfFont(item.fontName, fontObj, styles[item.fontName], m);
+      const vectorColor = findNearestTextOpColor(vecCtx, m[4], m[5], roundedFs);
 
       raw.push({
-        x: m[4],
+        x: boxX,
+        y: boxY,
+        w: boxW,
+        h: boxH,
+        advW,
+        anchorX: m[4],
+        anchorY: m[5],
         baselineY: m[5],
-        y: m[5] - roundedFs * 0.96,
-        w,
-        h,
+        textAngle,
         fontSize: roundedFs,
         fontName: item.fontName || '',
         fontInfo,
+        vectorColor,
         text: item.str,
       });
     }
 
-    // Agrupar fragmentos contiguos en la misma línea solo si comparten fuente y tamaño aproximado
-    raw.sort((a, b) => (Math.abs(a.baselineY - b.baselineY) < 3 ? a.x - b.x : a.baselineY - b.baselineY));
+    // Reconstrucción inteligente de líneas: misma orientación, línea base, fuente/tamaño/color compatibles y sin barreras de columna
+    raw.sort((a, b) => {
+      if (a.textAngle !== b.textAngle) return a.textAngle - b.textAngle;
+      if (a.textAngle === 0) {
+        return Math.abs(a.baselineY - b.baselineY) < 3 ? a.x - b.x : a.baselineY - b.baselineY;
+      }
+      return a.y - b.y || a.x - b.x;
+    });
     const merged = [];
     for (const seg of raw) {
       const prev = merged[merged.length - 1];
+      const sameAngle = prev && prev.textAngle === seg.textAngle && seg.textAngle === 0;
       const sameFont =
         prev &&
         (prev.fontName === seg.fontName ||
           (prev.fontInfo.fontFamily === seg.fontInfo.fontFamily &&
             prev.fontInfo.bold === seg.fontInfo.bold &&
             prev.fontInfo.italic === seg.fontInfo.italic));
+      const sameColor =
+        !prev?.vectorColor ||
+        !seg.vectorColor ||
+        colorDistance(prev.vectorColor, seg.vectorColor) <= 22;
+      const gap = prev ? seg.x - (prev.x + prev.w) : Infinity;
+      const maxFs = prev ? Math.max(prev.fontSize, seg.fontSize) : seg.fontSize;
+      const hasBarrier =
+        prev && sameAngle && gap > 0
+          ? hasVerticalBarrierBetween(vecCtx.vertLines, prev.x + prev.w - 1, seg.x + 1, seg.baselineY - maxFs * 0.35)
+          : false;
+
       if (
         prev &&
+        sameAngle &&
         sameFont &&
+        sameColor &&
+        !hasBarrier &&
         Math.abs(prev.fontSize - seg.fontSize) <= 0.6 &&
-        Math.abs(prev.baselineY - seg.baselineY) <= Math.max(prev.fontSize, seg.fontSize) * 0.35 &&
-        seg.x - (prev.x + prev.w) <= Math.max(prev.fontSize, seg.fontSize) * 1.4 &&
+        Math.abs(prev.baselineY - seg.baselineY) <= maxFs * 0.35 &&
+        gap <= maxFs * 1.18 &&
         seg.x >= prev.x - 4
       ) {
-        const gap = seg.x - (prev.x + prev.w);
         const needSpace = gap > prev.fontSize * 0.18 && !prev.text.endsWith(' ') && !seg.text.startsWith(' ');
         prev.text = `${prev.text}${needSpace ? ' ' : ''}${seg.text}`;
         const right = Math.max(prev.x + prev.w, seg.x + seg.w);
         prev.x = Math.min(prev.x, seg.x);
         prev.w = right - prev.x;
+        prev.advW = prev.w;
         prev.y = Math.min(prev.y, seg.y);
         prev.h = Math.max(prev.h, seg.h);
       } else {
@@ -612,10 +924,11 @@
       }
     }
 
-    if (merged.length > 0) {
-      const minLeft = Math.min(...merged.map((r) => r.x));
-      const maxRight = Math.max(...merged.map((r) => r.x + r.w));
-      merged.forEach((r) => {
+    const horizRuns = merged.filter((r) => r.textAngle === 0);
+    if (horizRuns.length > 0) {
+      const minLeft = Math.min(...horizRuns.map((r) => r.x));
+      const maxRight = Math.max(...horizRuns.map((r) => r.x + r.w));
+      horizRuns.forEach((r) => {
         if (r.w < dims.width * 0.72) {
           if (Math.abs(r.x + r.w / 2 - dims.width / 2) <= 10 && r.x > minLeft + 20) {
             r.align = 'center';
@@ -703,10 +1016,12 @@
     return { dataUrl: patchCv.toDataURL('image/png'), data: d, pw, ph };
   }
 
-  async function analyzeRunAesthetics(page, run) {
+  /**
+   * Muestrea el anillo perimetral de una caja (pt) desde el canvas limpio de la página
+   * para obtener el color dominante del fondo y determinar si es sólido o degradado.
+   */
+  async function samplePerimeterBackground(page, box) {
     const dims = getPageVisualDims(page);
-    const cacheKey = `${page.sourceId || 'blank'}|${page.srcPageIndex}|${dims.totalRot}`;
-    const opColors = editorState.pageOpColorsCache.get(cacheKey) || [];
     const sample = await getCleanPageSampleCanvas(page);
     const s = sample.scale;
     const cw = sample.canvas.width;
@@ -720,12 +1035,11 @@
       return [imgData[i], imgData[i + 1], imgData[i + 2]];
     };
 
-    const rx = Math.max(0, run.x);
-    const ry = Math.max(0, run.y);
-    const rw = Math.min(dims.width - rx, Math.max(6, run.w));
-    const rh = Math.min(dims.height - ry, Math.max(6, run.h));
+    const rx = Math.max(0, box.x);
+    const ry = Math.max(0, box.y);
+    const rw = Math.min(dims.width - rx, Math.max(6, box.w));
+    const rh = Math.min(dims.height - ry, Math.max(6, box.h));
 
-    // 1. Muestrear anillo perimetral del fondo
     const topPixels = [];
     const botPixels = [];
     const leftPixels = [];
@@ -780,7 +1094,6 @@
       const cluster = ringAll.filter((p) => colorDistance(p, center) <= 22);
       bgRgb = medianRgb(cluster.length ? cluster : ringAll);
     }
-    const bgColor = rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]);
 
     const cleanEdgeMedian = (arr) => {
       if (arr.length < 4) return null;
@@ -788,10 +1101,7 @@
       const filtered = arr.filter((p) => colorDistance(p, med) <= 45);
       return medianRgb(filtered.length >= 3 ? filtered : arr);
     };
-
-    const edgeMeds = [topPixels, botPixels, leftPixels, rightPixels]
-      .map(cleanEdgeMedian)
-      .filter(Boolean);
+    const edgeMeds = [topPixels, botPixels, leftPixels, rightPixels].map(cleanEdgeMedian).filter(Boolean);
     let maxEdgeDiff = 0;
     for (let i = 0; i < edgeMeds.length; i += 1) {
       for (let j = i + 1; j < edgeMeds.length; j += 1) {
@@ -799,19 +1109,88 @@
       }
     }
 
+    return {
+      bgRgb,
+      bgColor: rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]),
+      maxEdgeDiff,
+      sample,
+      imgData,
+      readPx,
+      dims,
+    };
+  }
+
+  function detectHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, sampleScale, canvasW, canvasH, run, kind) {
+    const isStrike = kind === 'strike';
+    const yMin = isStrike ? run.baselineY - run.fontSize * 0.56 : run.baselineY + run.fontSize * 0.03;
+    const yMax = isStrike ? run.baselineY - run.fontSize * 0.12 : run.baselineY + run.fontSize * 0.38;
+
+    // 1. Inspección vectorial exacta en OperatorList
+    if (vecCtx?.horizLines?.length) {
+      for (const ln of vecCtx.horizLines) {
+        if (ln.y < yMin || ln.y > yMax) continue;
+        if (ln.thickness > Math.max(3, run.fontSize * 0.25)) continue;
+        // Evitar confundir bordes anchos de tabla completa con subrayado del texto
+        const overlapLeft = Math.max(ln.x1, run.x - 4);
+        const overlapRight = Math.min(ln.x2, run.x + run.w + 4);
+        const overlapW = overlapRight - overlapLeft;
+        const lineW = ln.x2 - ln.x1;
+        if (overlapW >= run.w * 0.52 && lineW <= Math.max(run.w * 2.1, run.w + 36)) {
+          return true;
+        }
+      }
+    }
+
+    // 2. Respaldo por análisis de píxeles del lienzo limpio (útil si vino de XObject o imagen)
+    const ix0 = Math.round(Math.max(0, run.x * sampleScale));
+    const ix1 = Math.round(Math.min(canvasW - 1, (run.x + run.w) * sampleScale));
+    if (ix1 - ix0 < 6) return false;
+    const uyStart = Math.round(Math.max(0, Math.min(canvasH - 1, yMin * sampleScale)));
+    const uyEnd = Math.round(Math.max(0, Math.min(canvasH - 1, yMax * sampleScale)));
+    const uxStep = Math.max(1, Math.floor((ix1 - ix0) / 48));
+
+    for (let py = uyStart; py <= uyEnd; py += 1) {
+      let totalCols = 0;
+      let hitCols = 0;
+      for (let px = ix0; px <= ix1; px += uxStep) {
+        totalCols += 1;
+        const pix = readPx(px, py);
+        if (colorDistance(pix, textRgb) <= 72 && colorDistance(pix, localBgAt(px, py)) >= 28) {
+          hitCols += 1;
+        }
+      }
+      if (totalCols >= 5 && hitCols / totalCols >= 0.72) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function analyzeRunAesthetics(page, run) {
+    const vecCtx = await extractPageVectorContext(page);
+    const bgInfo = await samplePerimeterBackground(page, run);
+    const { bgRgb, bgColor, maxEdgeDiff, sample, imgData, readPx, dims } = bgInfo;
+    const s = sample.scale;
+    const cw = sample.canvas.width;
+    const ch = sample.canvas.height;
+
+    const rx = Math.max(0, run.x);
+    const ry = Math.max(0, run.y);
+    const rw = Math.min(dims.width - rx, Math.max(6, run.w));
+    const rh = Math.min(dims.height - ry, Math.max(6, run.h));
+
     let bgMode = maxEdgeDiff > 14 ? 'patch' : 'solid';
     let bgPatchInfo = null;
     const baseCover = {
       x: Math.max(0, run.x - 1.5),
-      y: Math.max(0, run.y - 1.2),
+      y: Math.max(0, run.y - 1.0),
       w: Math.min(dims.width - Math.max(0, run.x - 1.5), run.w + 3.0),
-      h: Math.min(dims.height - Math.max(0, run.y - 1.2), run.h + 2.4),
+      h: Math.min(dims.height - Math.max(0, run.y - 1.0), run.h + 2.0),
     };
     if (bgMode === 'patch') {
       bgPatchInfo = buildCoonsPatchDataUrl(baseCover, imgData, cw, ch, s);
     }
 
-    // Helper para fondo local al muestrear tinta y subrayado
     const localBgAt = (px, py) => {
       if (bgPatchInfo) {
         const bx = Math.round(px - baseCover.x * s);
@@ -824,7 +1203,7 @@
       return bgRgb;
     };
 
-    // 2. Detectar color real del texto por distancia máxima respecto al fondo
+    // 2. Detectar color exacto de texto (operador vectorial espacial + respaldo por muestreo de píxeles)
     const ix0 = Math.round(rx * s);
     const ix1 = Math.round(Math.min(cw - 1, (rx + rw) * s));
     const iy0 = Math.round(ry * s);
@@ -858,111 +1237,183 @@
     if (textRgb[0] < 18 && textRgb[1] < 18 && textRgb[2] < 18) textColor = '#000000';
     else if (textRgb[0] > 245 && textRgb[1] > 245 && textRgb[2] > 245) textColor = '#FFFFFF';
 
-    let bestOpHex = null;
-    let bestOpDist = 29;
-    for (const opHex of opColors) {
-      const dToText = colorDistance(opHex, textRgb);
-      const dToBg = colorDistance(opHex, bgRgb);
-      if (dToText < bestOpDist && dToBg > 16) {
-        bestOpDist = dToText;
-        bestOpHex = opHex;
+    // Priorizar color vectorial espacial exacto del showText correspondiente (evita antialiasing gris en fuentes finas)
+    if (run.vectorColor && colorDistance(run.vectorColor, bgRgb) > 16) {
+      if (inkSamples.length < 4 || colorDistance(run.vectorColor, textRgb) <= 55) {
+        textColor = run.vectorColor;
+        textRgb = toRgb255(run.vectorColor);
       }
-    }
-    if (bestOpHex) {
-      textColor = bestOpHex;
-      textRgb = toRgb255(bestOpHex);
-    }
-
-    // 3. Detectar línea de subrayado bajo la línea base
-    let underline = false;
-    const uyStart = Math.round(Math.min(ch - 1, (run.baselineY + run.fontSize * 0.06) * s));
-    const uyEnd = Math.round(Math.min(ch - 1, (run.baselineY + run.fontSize * 0.32) * s));
-    const uxStep = Math.max(1, Math.floor((ix1 - ix0) / 48));
-    for (let py = uyStart; py <= uyEnd; py += 1) {
-      let totalCols = 0;
-      let hitCols = 0;
-      for (let px = ix0; px <= ix1; px += uxStep) {
-        totalCols += 1;
-        const pix = readPx(px, py);
-        if (colorDistance(pix, textRgb) <= 68 && colorDistance(pix, localBgAt(px, py)) >= 28) {
-          hitCols += 1;
+    } else {
+      let bestOpHex = null;
+      let bestOpDist = 32;
+      for (const opHex of vecCtx.allTextColors) {
+        const dToText = colorDistance(opHex, textRgb);
+        const dToBg = colorDistance(opHex, bgRgb);
+        if (dToText < bestOpDist && dToBg > 16) {
+          bestOpDist = dToText;
+          bestOpHex = opHex;
         }
       }
-      if (totalCols >= 5 && hitCols / totalCols >= 0.72) {
-        underline = true;
-        break;
+      if (bestOpHex) {
+        textColor = bestOpHex;
+        textRgb = toRgb255(bestOpHex);
       }
     }
 
-    const coverY = Math.max(0, run.y - 0.6);
-    const finalCover = {
-      x: Math.max(0, run.x - 2),
-      y: coverY,
-      w: Math.min(dims.width - Math.max(0, run.x - 2), run.w + (underline ? 8 : 5)),
-      h: Math.min(
-        dims.height - coverY,
-        underline ? Math.max(run.h + 1.2, run.baselineY - coverY + run.fontSize * 0.28) : run.h + 1.2
-      ),
-    };
+    // 3. Detectar subrayado y tachado (vectorial + píxeles)
+    const underline = detectHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, s, cw, ch, run, 'underline');
+    const strikethrough = detectHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, s, cw, ch, run, 'strike');
+
+    // 4. Contexto aledaño vertical y horizontal (para no pisar líneas arriba/abajo ni columnas vecinas)
+    const tAngle = run.textAngle || 0;
+    const allRuns = await extractPageTextRuns(page);
+    const sameAngleRuns = allRuns.filter((o) => o !== run && (o.textAngle || 0) === tAngle);
+
+    let aboveSib = null;
+    let belowSib = null;
+    let finalCover;
+
+    if (tAngle === 0) {
+      const horizOverlap = (o) => o.x < run.x + run.w + 4 && o.x + o.w > run.x - 4;
+      aboveSib = sameAngleRuns
+        .filter((o) => horizOverlap(o) && o.baselineY < run.baselineY - run.fontSize * 0.45)
+        .sort((a, b) => b.baselineY - a.baselineY)[0];
+      belowSib = sameAngleRuns
+        .filter((o) => horizOverlap(o) && o.y > run.y + run.fontSize * 0.45)
+        .sort((a, b) => a.y - b.y)[0];
+
+      let coverTop = Math.max(0, run.y - 0.6);
+      if (aboveSib) {
+        const aboveSafeFloor = aboveSib.baselineY + aboveSib.fontSize * 0.16;
+        if (aboveSafeFloor < run.baselineY - run.fontSize * 0.55) {
+          coverTop = Math.max(coverTop, aboveSafeFloor);
+        }
+      }
+      let coverBot = underline
+        ? Math.max(run.y + run.h + 0.6, run.baselineY + run.fontSize * 0.28)
+        : run.y + run.h + 0.6;
+      if (belowSib) {
+        const belowSafeCeil = belowSib.y - 0.35;
+        if (belowSafeCeil > run.baselineY + (underline ? run.fontSize * 0.16 : 0.8)) {
+          coverBot = Math.min(coverBot, belowSafeCeil);
+        }
+      }
+      coverBot = Math.min(dims.height, Math.max(coverTop + run.fontSize * 0.95, coverBot));
+
+      finalCover = {
+        x: Math.max(0, run.x - 2),
+        y: coverTop,
+        w: Math.min(dims.width - Math.max(0, run.x - 2), run.w + (underline ? 8 : 5)),
+        h: Math.max(4, coverBot - coverTop),
+      };
+    } else {
+      finalCover = {
+        x: Math.max(0, run.x - 1.5),
+        y: Math.max(0, run.y - 1.5),
+        w: Math.min(dims.width - Math.max(0, run.x - 1.5), run.w + 3),
+        h: Math.min(dims.height - Math.max(0, run.y - 1.5), run.h + 3),
+      };
+    }
+
     if (bgMode === 'patch') {
       bgPatchInfo = buildCoonsPatchDataUrl(finalCover, imgData, cw, ch, s);
     }
 
-    // 4. Calibrar tracking (letterSpacing) y línea base exacta
-    const fi = run.fontInfo || { fontFamily: 'helvetica', bold: false, italic: false, detectedFontName: 'Helvetica' };
-    const metricsFont = await getMetricsFont(fi.fontFamily, fi.bold, fi.italic);
-    const safeText = shared.sanitizeWinAnsiText(run.text || '', metricsFont);
+    // 5. Fuente real en FontEngine + calibración de línea base y tracking/ancho horizontal
+    const fi = run.fontInfo || { fontFamily: 'liberation-sans', bold: false, italic: false, exactMatch: false, detectedFontName: 'Arial / Liberation Sans' };
+    const famId = fontEngine.resolveFamilyId(fi.fontFamily);
+    const metricsFont = await fontEngine.getMetricsFont(famId, fi.bold, fi.italic);
+    const safeText = fontEngine.sanitizeTextForFont(run.text || '', metricsFont);
+    const runAdvW = run.advW || run.w;
+
     let letterSpacing = 0;
-    if (safeText.length >= 4) {
+    if (safeText.length >= 3) {
       const naturalW = metricsFont.widthOfTextAtSize(safeText, run.fontSize);
-      const perChar = (run.w - naturalW) / (safeText.length - 1);
-      if (perChar >= 0.45 && perChar <= run.fontSize * 0.6) {
-        letterSpacing = Number(perChar.toFixed(1));
+      const perChar = (runAdvW - naturalW) / (safeText.length - 1);
+      if (perChar >= 0.35 && perChar <= run.fontSize * 0.58) {
+        letterSpacing = Number(perChar.toFixed(2));
+      } else if (!fi.exactMatch && naturalW > runAdvW * 1.05 && perChar >= -run.fontSize * 0.08) {
+        // Ajuste fino negativo cuando se mapea una fuente condensada desconocida
+        letterSpacing = Number(Math.max(-0.55, perChar).toFixed(2));
       }
     }
+
     const asc = metricsFont.heightAtSize(run.fontSize, { descender: false });
-    const alignedY = Math.max(0, run.baselineY - asc);
-
-    const allRuns = await extractPageTextRuns(page);
-    const sameRowRuns = allRuns.filter(
-      (o) => o !== run && Math.abs(o.baselineY - run.baselineY) <= run.fontSize * 0.6
-    );
-    const leftSib = sameRowRuns
-      .filter((o) => o.x + o.w <= run.x + 2)
-      .sort((a, b) => (b.x + b.w) - (a.x + a.w))[0];
-    const rightSib = sameRowRuns
-      .filter((o) => o.x >= run.x + run.w - 2)
-      .sort((a, b) => a.x - b.x)[0];
-    const leftBound = leftSib ? leftSib.x + leftSib.w + 10 : 24;
-    const rightBound = rightSib ? rightSib.x - 10 : dims.width - 24;
-
-    const align = run.align || 'left';
+    let alignedY = Math.max(0, run.baselineY - asc);
+    let align = run.align || 'left';
     let itemW = Math.max(run.w + 24, 90);
     let itemX = run.x;
-    if (align === 'center') {
-      const midX = run.x + run.w / 2;
-      const halfSpan = Math.max((run.w + 48) / 2, Math.min(midX - leftBound, rightBound - midX));
-      itemW = Math.min(dims.width - 16, Math.max(120, halfSpan * 2));
-      itemX = Math.max(0, Math.min(dims.width - itemW, midX - itemW / 2));
-    } else if (align === 'right') {
-      const rightEdge = run.x + run.w;
-      itemW = Math.min(dims.width - 16, Math.max(run.w + 36, rightEdge - leftBound));
-      itemX = Math.max(0, rightEdge - itemW);
+    let itemH = Math.max(run.h + 4, run.fontSize * 1.25 + 4);
+
+    if (tAngle === 0) {
+      const sameRowRuns = sameAngleRuns.filter(
+        (o) => Math.abs(o.baselineY - run.baselineY) <= run.fontSize * 0.6
+      );
+      const leftSib = sameRowRuns
+        .filter((o) => o.x + o.w <= run.x + 2)
+        .sort((a, b) => (b.x + b.w) - (a.x + a.w))[0];
+      const rightSib = sameRowRuns
+        .filter((o) => o.x >= run.x + run.w - 2)
+        .sort((a, b) => a.x - b.x)[0];
+
+      let leftBound = leftSib ? leftSib.x + leftSib.w + 10 : 24;
+      let rightBound = rightSib ? rightSib.x - 10 : dims.width - 24;
+      for (const vl of vecCtx.vertLines) {
+        if (run.baselineY >= vl.y1 - 2 && run.baselineY <= vl.y2 + 2) {
+          if (vl.x <= run.x + 1 && vl.x + 4 > leftBound) leftBound = vl.x + 4;
+          if (vl.x >= run.x + run.w - 1 && vl.x - 4 < rightBound) rightBound = vl.x - 4;
+        }
+      }
+
+      if (align === 'center') {
+        const midX = run.x + run.w / 2;
+        const halfSpan = Math.max((run.w + 48) / 2, Math.min(midX - leftBound, rightBound - midX));
+        itemW = Math.min(dims.width - 16, Math.max(120, halfSpan * 2));
+        itemX = Math.max(0, Math.min(dims.width - itemW, midX - itemW / 2));
+      } else if (align === 'right') {
+        const rightEdge = run.x + run.w;
+        itemW = Math.min(dims.width - 16, Math.max(run.w + 36, rightEdge - leftBound));
+        itemX = Math.max(0, rightEdge - itemW);
+      } else {
+        itemW = Math.max(run.w + 24, Math.min(dims.width - itemX - 8, rightBound - itemX));
+      }
     } else {
-      itemW = Math.max(run.w + 24, Math.min(dims.width - itemX - 8, rightBound - itemX));
+      align = 'left';
+      alignedY = run.y;
+      itemX = run.x;
+      itemW = Math.max(run.w, 16);
+      itemH = Math.max(run.h, 16);
     }
 
+    // Estimar interlineado hacia la línea inferior si existe en la misma columna
+    let lineHeightMult = 1.25;
+    if (belowSib && Math.abs(belowSib.fontSize - run.fontSize) <= 1.5) {
+      const ratio = (belowSib.baselineY - run.baselineY) / run.fontSize;
+      if (ratio >= 1.0 && ratio <= 2.2) {
+        lineHeightMult = Number(ratio.toFixed(2));
+      }
+    }
+
+    const famLabel = fontEngine.getFamilyInfo(famId).label;
     return {
       x: itemX,
       y: alignedY,
       w: itemW,
-      h: Math.max(run.h + 4, run.fontSize * 1.25 + 4),
-      fontFamily: fi.fontFamily,
+      h: itemH,
+      textAngle: tAngle,
+      advW: runAdvW,
+      origAnchorX: run.anchorX ?? run.x,
+      origAnchorY: run.anchorY ?? run.baselineY,
+      origBoxX: itemX,
+      origBoxY: alignedY,
+      fontFamily: famId,
       bold: fi.bold,
       italic: fi.italic,
       underline,
+      strikethrough,
       align,
       letterSpacing,
+      lineHeightMult,
       fontSize: run.fontSize,
       color: textColor,
       opaqueBg: true,
@@ -971,14 +1422,17 @@
       bgPatchDataUrl: bgPatchInfo ? bgPatchInfo.dataUrl : null,
       origCover: finalCover,
       detectedFontName: fi.detectedFontName,
+      mappedFontLabel: famLabel,
       rawFontName: fi.rawFontName,
       detectedStyle: {
-        fontFamily: fi.fontFamily,
+        fontFamily: famId,
         bold: fi.bold,
         italic: fi.italic,
         underline,
+        strikethrough,
         align,
         letterSpacing,
+        lineHeightMult,
         fontSize: run.fontSize,
         color: textColor,
         opaqueBg: true,
@@ -986,8 +1440,38 @@
         bgColor,
         bgPatchDataUrl: bgPatchInfo ? bgPatchInfo.dataUrl : null,
         detectedFontName: fi.detectedFontName,
+        mappedFontLabel: famLabel,
       },
     };
+  }
+
+  /**
+   * Busca el bloque de texto vecino más cercano al punto (pt.x, pt.y) para heredar
+   * automáticamente fuente, tamaño, color, estilos e interlineado al añadir texto nuevo.
+   */
+  async function findNearestNeighborStyle(page, pt) {
+    const runs = await extractPageTextRuns(page);
+    if (!runs.length) return null;
+
+    let bestRun = null;
+    let bestScore = Infinity;
+
+    for (const r of runs) {
+      const rCx = Math.max(r.x, Math.min(r.x + r.w, pt.x));
+      const rCy = r.y + r.h / 2;
+      const dx = Math.abs(pt.x - rCx);
+      const dy = Math.abs(pt.y - rCy);
+      // Priorizar vecinos en la misma fila horizontal o inmediatamente arriba/abajo en la columna
+      const sameRowBonus = dy <= r.fontSize * 1.2 ? 0.55 : 1.0;
+      const dist = Math.hypot(dx, dy * 1.15) * sameRowBonus;
+      if (dist < bestScore) {
+        bestScore = dist;
+        bestRun = r;
+      }
+    }
+
+    if (!bestRun || bestScore > 260) return null;
+    return await analyzeRunAesthetics(page, bestRun);
   }
 
   function loadImageCached(dataUrl) {
@@ -1031,6 +1515,20 @@
     renderEditorAll();
   }
 
+  function cleanupOrphanSources() {
+    const usedIds = new Set(editorState.pages.map((p) => p.sourceId).filter(Boolean));
+    for (const [sid, src] of editorState.sources.entries()) {
+      if (!usedIds.has(sid)) {
+        try {
+          src.pdfJsDoc?.destroy?.().catch(() => {});
+        } catch {
+          // Ignorar errores de limpieza de worker
+        }
+        editorState.sources.delete(sid);
+      }
+    }
+  }
+
   function clearDocument() {
     commitInlineTextIfAny();
     clearError();
@@ -1047,7 +1545,7 @@
     editorState.selectedItemId = null;
     editorState.cachedPageRender = null;
     editorState.textRunsCache.clear();
-    editorState.pageOpColorsCache.clear();
+    editorState.pageVectorCache.clear();
     editorState.sampleCanvasCache.clear();
     editorState.thumbCache.clear();
     editorState.searchMatches = [];
@@ -1093,10 +1591,24 @@
         let pdfDoc;
         try {
           pdfDoc = await window.PDFLib.PDFDocument.load(pdfBytes);
-        } catch {
-          throw new Error(`No se pudo abrir "${file.name}" (dañado o con contraseña).`);
+        } catch (loadErr) {
+          const msg = String(loadErr?.message || loadErr || '').toLowerCase();
+          if (msg.includes('encrypt') || msg.includes('password') || loadErr?.name === 'EncryptedPDFError') {
+            throw new Error(`"${file.name}" está protegido con contraseña o encriptado y no puede editarse sin desbloquearlo primero.`);
+          }
+          throw new Error(`No se pudo abrir "${file.name}" (archivo dañado o inválido).`);
         }
-        const pdfJsDoc = await shared.openPdfJsDocument(pdfBytes);
+
+        let pdfJsDoc;
+        try {
+          pdfJsDoc = await shared.openPdfJsDocument(pdfBytes);
+        } catch (jsErr) {
+          if (jsErr?.name === 'PasswordException') {
+            throw new Error(`"${file.name}" solicita contraseña para abrirse.`);
+          }
+          throw jsErr;
+        }
+
         const sourceId = shared.generateId();
         editorState.sources.set(sourceId, { id: sourceId, name: file.name, pdfBytes, pdfJsDoc });
         if (!firstFileName) firstFileName = file.name;
@@ -1244,6 +1756,7 @@
     const idx = editorState.pages.findIndex((p) => p.id === pageId);
     if (idx < 0) return;
     editorState.pages.splice(idx, 1);
+    cleanupOrphanSources();
     if (editorState.activePageId === pageId) {
       const next = editorState.pages[idx] || editorState.pages[idx - 1] || null;
       editorState.activePageId = next ? next.id : null;
@@ -1273,9 +1786,6 @@
     if (tool === 'sign' && editorState.savedSignatures.length === 0) {
       openSignatureModal();
     }
-    if (tool === 'image' && !editorState.pendingStampData && editorState.pages.length > 0) {
-      // El inspector muestra botón directo para subir imagen o estampar sello rápido
-    }
     updateInteractionCursor();
     renderInteractionHandles();
     renderInspector();
@@ -1293,7 +1803,7 @@
   async function renderThumbForPage(page, canvas) {
     const dims = getPageVisualDims(page);
     const key = `${page.id}|${page.sourceId || 'blank'}|${page.srcPageIndex}|${dims.totalRot}`;
-    let cached = editorState.thumbCache.get(key);
+    let cached = lruGet(editorState.thumbCache, key);
     if (!cached) {
       const scale = Math.min(118 / dims.width, 150 / dims.height);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1305,15 +1815,17 @@
 
       if (page.type === 'pdf') {
         const src = editorState.sources.get(page.sourceId);
-        const pdfPage = await src.pdfJsDoc.getPage(page.srcPageIndex + 1);
-        const vp = pdfPage.getViewport({ scale, rotation: dims.totalRot });
-        await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+        if (src) {
+          const pdfPage = await src.pdfJsDoc.getPage(page.srcPageIndex + 1);
+          const vp = pdfPage.getViewport({ scale, rotation: dims.totalRot });
+          await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+        }
       } else {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, dims.width * scale, dims.height * scale);
       }
       cached = { canvas: off, cssW: dims.width * scale, cssH: dims.height * scale };
-      editorState.thumbCache.set(key, cached);
+      lruSet(editorState.thumbCache, key, cached, MAX_THUMB_CACHE);
     }
     canvas.width = cached.canvas.width;
     canvas.height = cached.canvas.height;
@@ -1331,6 +1843,7 @@
     if (!hasPages) {
       els.docMeta.textContent = 'Sin documento';
       els.exportSummary.textContent = '0 páginas · 0 ediciones';
+      syncZoomReadout();
       return;
     }
     const idx = getActivePageIndex();
@@ -1339,21 +1852,48 @@
     els.pageIndicator.textContent = `Página ${idx + 1} de ${editorState.pages.length}`;
     els.exportSummary.textContent = `${editorState.pages.length} ${editorState.pages.length === 1 ? 'página' : 'págs.'} · ${totalEdits} ${totalEdits === 1 ? 'edición' : 'ediciones'}`;
     els.pageDelBtn.disabled = editorState.pages.length <= 1;
+    syncZoomReadout();
   }
 
   function renderThumbsPanel() {
     const total = editorState.pages.length;
     els.pageCount.textContent = String(total);
     syncDocumentSummary();
+    if (editorState.thumbObserver) {
+      editorState.thumbObserver.disconnect();
+      editorState.thumbObserver = null;
+    }
     els.thumbsList.innerHTML = '';
     if (total === 0) {
       els.thumbsList.appendChild(els.thumbsEmpty);
       return;
     }
 
+    const useLazyObserver = total > 20 && typeof IntersectionObserver === 'function';
+    if (useLazyObserver) {
+      editorState.thumbObserver = new IntersectionObserver(
+        (entries) => {
+          for (const ent of entries) {
+            if (!ent.isIntersecting) continue;
+            const li = ent.target;
+            const pid = li.dataset.pageId;
+            const pg = editorState.pages.find((p) => p.id === pid);
+            const cv = li.querySelector('canvas');
+            if (pg && cv && !cv.dataset.rendered) {
+              cv.dataset.rendered = '1';
+              renderThumbForPage(pg, cv).catch(() => {});
+            }
+            editorState.thumbObserver?.unobserve(li);
+          }
+        },
+        { root: els.thumbsList, rootMargin: '160px' }
+      );
+    }
+
     editorState.pages.forEach((page, idx) => {
       const li = document.createElement('li');
       li.className = `editor-thumb-item${page.id === editorState.activePageId ? ' is-active' : ''}`;
+      li.dataset.pageId = page.id;
       li.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
         selectPage(page.id);
@@ -1363,7 +1903,11 @@
       box.className = 'editor-thumb-canvas-box';
       const canvas = document.createElement('canvas');
       box.appendChild(canvas);
-      renderThumbForPage(page, canvas).catch(() => {});
+      if (useLazyObserver) {
+        editorState.thumbObserver.observe(li);
+      } else {
+        renderThumbForPage(page, canvas).catch(() => {});
+      }
 
       const footer = document.createElement('div');
       footer.className = 'editor-thumb-footer';
@@ -1433,6 +1977,7 @@
       cssScale = Math.min(availW / dims.width, availH / dims.height, 2.0);
       editorState.zoomScale = cssScale;
     }
+    syncZoomReadout();
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cacheKey = `${page.id}|${dims.totalRot}|${cssScale.toFixed(4)}|${dpr}`;
@@ -1651,22 +2196,28 @@
     }
 
     if (item.kind === 'text') {
-      const font = await getMetricsFont(item.fontFamily, item.bold, item.italic);
+      const famId = fontEngine.resolveFamilyId(item.fontFamily);
+      const font = await fontEngine.getMetricsFont(famId, item.bold, item.italic);
       const pad = item.fromDetectedRun ? 0 : 2;
-      const innerW = Math.max(20, item.w - pad * 2);
+      const isRotatedText = Boolean(item.textAngle && item.textAngle !== 0);
+      const wrapSpan = isRotatedText ? Math.max(item.advW || 100, item.w, item.h) : Math.max(20, item.w - pad * 2);
+      const innerW = wrapSpan;
       const lines = wrapTextLines(item.text, innerW, item.fontSize, font);
       const asc = font.heightAtSize(item.fontSize, { descender: false });
-      const lineH = item.fontSize * 1.25;
-      const neededH = Math.max(item.h, pad * 2 + lines.length * lineH);
+      const lineMult = item.lineHeightMult || 1.25;
+      const lineH = item.fontSize * lineMult;
+      const neededH = isRotatedText ? item.h : Math.max(item.h, pad * 2 + lines.length * lineH);
       item.h = neededH;
 
       const ls = item.letterSpacing || 0;
-      const align = item.align || 'left';
+      const align = isRotatedText ? 'left' : (item.align || 'left');
       const lineCoords = lines.map((line) => {
         const lineW = measureTrackedTextWidth(line, item.fontSize, font, ls);
-        let lineX = item.x + pad;
-        if (align === 'center') lineX = item.x + pad + Math.max(0, (innerW - lineW) / 2);
-        else if (align === 'right') lineX = item.x + pad + Math.max(0, innerW - lineW);
+        let lineX = isRotatedText ? 0 : item.x + pad;
+        if (!isRotatedText) {
+          if (align === 'center') lineX = item.x + pad + Math.max(0, (innerW - lineW) / 2);
+          else if (align === 'right') lineX = item.x + pad + Math.max(0, innerW - lineW);
+        }
         return { line, lineX, lineW };
       });
 
@@ -1692,19 +2243,25 @@
       }
 
       if (editorState.editingTextId !== item.id) {
-        const weight = item.bold ? '700' : '400';
-        const style = item.italic ? 'italic' : 'normal';
-        const stack = FONT_CANVAS_MAP[item.fontFamily] || FONT_CANVAS_MAP.helvetica;
-        ctx.font = `${style} ${weight} ${item.fontSize}px ${stack}`;
+        ctx.font = fontEngine.getCanvasFontCss(famId, item.bold, item.italic, item.fontSize);
         ctx.fillStyle = item.color || '#1C1C1E';
         ctx.strokeStyle = item.color || '#1C1C1E';
         ctx.textBaseline = 'alphabetic';
         ctx.textAlign = 'left';
 
+        if (isRotatedText) {
+          const dx = item.x - (item.origBoxX ?? item.x);
+          const dy = item.y - (item.origBoxY ?? item.y);
+          const ax = (item.origAnchorX ?? item.x) + dx;
+          const ay = (item.origAnchorY ?? item.y) + dy;
+          ctx.translate(ax, ay);
+          ctx.rotate((item.textAngle * Math.PI) / 180);
+        }
+
         lineCoords.forEach(({ line, lineX, lineW }, idx) => {
-          const baselineY = item.y + pad + asc + idx * lineH;
+          const baselineY = isRotatedText ? idx * lineH : item.y + pad + asc + idx * lineH;
           if (line) {
-            if (Math.abs(ls) >= 0.05) {
+            if (Math.abs(ls) >= 0.04) {
               let cursorX = lineX;
               for (const ch of line) {
                 ctx.fillText(ch, cursorX, baselineY);
@@ -1715,11 +2272,19 @@
             }
           }
           if (item.underline && line.trim()) {
-            const uy = baselineY + Math.max(1.2, item.fontSize * 0.12);
+            const uy = baselineY + Math.max(1.1, item.fontSize * 0.12);
             ctx.lineWidth = Math.max(0.8, item.fontSize * 0.07);
             ctx.beginPath();
             ctx.moveTo(lineX, uy);
             ctx.lineTo(lineX + lineW, uy);
+            ctx.stroke();
+          }
+          if (item.strikethrough && line.trim()) {
+            const sy = baselineY - asc * 0.34;
+            ctx.lineWidth = Math.max(0.8, item.fontSize * 0.07);
+            ctx.beginPath();
+            ctx.moveTo(lineX, sy);
+            ctx.lineTo(lineX + lineW, sy);
             ctx.stroke();
           }
         });
@@ -1837,29 +2402,37 @@
     els.interactionLayer.appendChild(box);
   }
 
-  function startInlineTextEdit(item) {
+  async function startInlineTextEdit(item) {
     const cached = editorState.cachedPageRender;
     if (!item || !cached) return;
+    const famId = fontEngine.resolveFamilyId(item.fontFamily);
+    await fontEngine.ensureCanvasFont(famId, item.bold, item.italic);
+
     editorState.editingTextId = item.id;
     editorState.selectedItemId = item.id;
 
     const ta = els.inlineTextarea;
     const scale = cached.scale;
-    const stack = FONT_CANVAS_MAP[item.fontFamily] || FONT_CANVAS_MAP.helvetica;
+    const stack = fontEngine.getCanvasFontStack(famId);
     const bg = item.opaqueBg ? item.bgColor || '#FFFFFF' : 'rgba(255, 255, 255, 0.94)';
     const darkBg = item.opaqueBg && isDarkHex(bg);
+    const deco = [];
+    if (item.underline) deco.push('underline');
+    if (item.strikethrough) deco.push('line-through');
 
     ta.value = item.text;
     ta.style.left = `${item.x * scale}px`;
     ta.style.top = `${item.y * scale}px`;
     ta.style.width = `${Math.max(80, item.w * scale)}px`;
-    ta.style.minHeight = `${Math.max(26, item.h * scale)}px`;
+    ta.style.minHeight = `${Math.max(24, item.h * scale)}px`;
+    ta.style.padding = item.fromDetectedRun ? '0px 2px' : '2px 3px';
     ta.style.fontFamily = stack;
     ta.style.fontSize = `${item.fontSize * scale}px`;
+    ta.style.lineHeight = String(item.lineHeightMult || 1.25);
     ta.style.fontWeight = item.bold ? '700' : '400';
     ta.style.fontStyle = item.italic ? 'italic' : 'normal';
     ta.style.textAlign = item.align || 'left';
-    ta.style.textDecoration = item.underline ? 'underline' : 'none';
+    ta.style.textDecoration = deco.length ? deco.join(' ') : 'none';
     ta.style.letterSpacing = item.letterSpacing ? `${(item.letterSpacing * scale).toFixed(2)}px` : 'normal';
     ta.style.color = item.color || '#1C1C1E';
     ta.style.background = bg;
@@ -1934,6 +2507,35 @@
     return { x, y, w, h };
   }
 
+  async function editDetectedRunAtPoint(page, pt) {
+    const existingText = page.items.find(
+      (it) => it.kind === 'text' && pt.x >= it.x && pt.x <= it.x + it.w && pt.y >= it.y && pt.y <= it.y + it.h
+    );
+    if (existingText) {
+      await startInlineTextEdit(existingText);
+      return true;
+    }
+
+    const runs = await extractPageTextRuns(page);
+    const hitRun = runs.find(
+      (r) => pt.x >= r.x - 2 && pt.x <= r.x + r.w + 4 && pt.y >= r.y - 2 && pt.y <= r.y + r.h + 2
+    );
+    if (!hitRun) return false;
+
+    const aes = await analyzeRunAesthetics(page, hitRun);
+    const newItem = {
+      id: shared.generateId(),
+      kind: 'text',
+      fromDetectedRun: true,
+      ...aes,
+      text: hitRun.text,
+      opacity: 1,
+    };
+    page.items.push(newItem);
+    await startInlineTextEdit(newItem);
+    return true;
+  }
+
   async function onInteractionPointerDown(e) {
     if (e.button !== 0) return;
     const page = getActivePage();
@@ -1982,31 +2584,7 @@
     }
 
     if (tool === 'edit-text') {
-      const existingText = page.items.find(
-        (it) => it.kind === 'text' && pt.x >= it.x && pt.x <= it.x + it.w && pt.y >= it.y && pt.y <= it.y + it.h
-      );
-      if (existingText) {
-        startInlineTextEdit(existingText);
-        return;
-      }
-
-      const runs = await extractPageTextRuns(page);
-      const hitRun = runs.find(
-        (r) => pt.x >= r.x - 2 && pt.x <= r.x + r.w + 4 && pt.y >= r.y - 2 && pt.y <= r.y + r.h + 2
-      );
-      if (!hitRun) return;
-
-      const aes = await analyzeRunAesthetics(page, hitRun);
-      const newItem = {
-        id: shared.generateId(),
-        kind: 'text',
-        fromDetectedRun: true,
-        ...aes,
-        text: hitRun.text,
-        opacity: 1,
-      };
-      page.items.push(newItem);
-      startInlineTextEdit(newItem);
+      await editDetectedRunAtPoint(page, pt);
       return;
     }
 
@@ -2015,35 +2593,50 @@
         (it) => it.kind === 'text' && pt.x >= it.x && pt.x <= it.x + it.w && pt.y >= it.y && pt.y <= it.y + it.h
       );
       if (existingText) {
-        startInlineTextEdit(existingText);
+        await startInlineTextEdit(existingText);
         return;
       }
 
       const d = editorState.toolDefaults;
+      const neighbor = page.type === 'pdf' ? await findNearestNeighborStyle(page, pt) : null;
+      const fontFamily = neighbor ? neighbor.fontFamily : fontEngine.resolveFamilyId(d.fontFamily);
+      const fontSize = neighbor ? neighbor.fontSize : d.fontSize;
+      const bold = neighbor ? neighbor.bold : d.bold;
+      const italic = neighbor ? neighbor.italic : d.italic;
+      const underline = neighbor ? neighbor.underline : d.underline;
+      const strikethrough = neighbor ? Boolean(neighbor.strikethrough) : d.strikethrough;
+      const textColor = neighbor ? neighbor.color : d.textColor;
+      const lineHeightMult = neighbor ? neighbor.lineHeightMult : d.lineHeightMult;
+      const letterSpacing = neighbor && neighbor.letterSpacing > 0 ? neighbor.letterSpacing : d.letterSpacing;
+      const bgInfo = await samplePerimeterBackground(page, { x: pt.x, y: Math.max(0, pt.y - fontSize), w: 90, h: fontSize * 1.4 });
+
       const newItem = {
         id: shared.generateId(),
         kind: 'text',
         fromDetectedRun: false,
         x: pt.x,
-        y: Math.max(0, pt.y - 8),
-        w: Math.min(220, Math.max(110, editorState.cachedPageRender.visualW - pt.x - 16)),
-        h: 26,
+        y: Math.max(0, pt.y - fontSize * 0.72),
+        w: Math.min(240, Math.max(110, editorState.cachedPageRender.visualW - pt.x - 16)),
+        h: Math.max(22, fontSize * lineHeightMult + 4),
         text: 'Texto nuevo',
-        fontFamily: d.fontFamily,
-        bold: d.bold,
-        italic: d.italic,
-        underline: d.underline,
+        fontFamily,
+        bold,
+        italic,
+        underline,
+        strikethrough,
         align: d.align,
-        letterSpacing: d.letterSpacing,
-        fontSize: d.fontSize,
-        color: d.textColor,
+        letterSpacing,
+        lineHeightMult,
+        fontSize,
+        color: textColor,
         opaqueBg: d.opaqueBg,
         bgMode: d.opaqueBg ? 'solid' : 'none',
-        bgColor: d.bgColor,
-        opacity: 1,
+        bgColor: bgInfo ? bgInfo.bgColor : d.bgColor,
+        inheritedNeighbor: Boolean(neighbor),
+        opacity: d.opacity ?? 1,
       };
       page.items.push(newItem);
-      startInlineTextEdit(newItem);
+      await startInlineTextEdit(newItem);
       return;
     }
 
@@ -2154,7 +2747,7 @@
     let draft = null;
     const d = editorState.toolDefaults;
     if (tool === 'whiteout') {
-      draft = { id: shared.generateId(), kind: 'whiteout', x: pt.x, y: pt.y, w: 4, h: 4, color: '#FFFFFF', borderColor: '#FFFFFF', borderWidth: 0, opacity: 1 };
+      draft = { id: shared.generateId(), kind: 'whiteout', x: pt.x, y: pt.y, w: 4, h: 4, color: '#FFFFFF', autoSampled: true, borderColor: '#FFFFFF', borderWidth: 0, opacity: 1 };
     } else if (tool === 'annotate') {
       draft = { id: shared.generateId(), kind: 'annotate', subkind: d.annotateMode, x: pt.x, y: pt.y, w: 4, h: 12, color: d.annotateColor, strokeWidth: 2, opacity: d.annotateMode === 'highlight' ? 0.35 : 0.9 };
     } else if (tool === 'shape') {
@@ -2244,7 +2837,7 @@
     renderInteractionHandles();
   }
 
-  function onInteractionPointerUp() {
+  async function onInteractionPointerUp() {
     const act = editorState.dragAction;
     if (!act) return;
     editorState.dragAction = null;
@@ -2262,6 +2855,17 @@
         item.w = item.kind === 'link' ? 120 : 110;
         item.h = item.kind === 'annotate' ? 16 : 32;
       }
+
+      // Muestreo automático del color de fondo real al terminar de trazar Blanquear
+      if (item.kind === 'whiteout' && item.autoSampled) {
+        try {
+          const bg = await samplePerimeterBackground(page, item);
+          item.color = bg.bgColor;
+        } catch {
+          // Mantener #FFFFFF si falla muestreo
+        }
+      }
+
       editorState.selectedItemId = item.id;
       if (item.kind === 'link' || item.kind === 'whiteout') {
         selectTool('select');
@@ -2289,7 +2893,7 @@
     for (const hex of STROKE_PRESETS) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `editor-swatch-btn${hex.toLowerCase() === activeColor.toLowerCase() ? ' is-active' : ''}`;
+      btn.className = `editor-swatch-btn${hex.toLowerCase() === (activeColor || '').toLowerCase() ? ' is-active' : ''}`;
       btn.style.backgroundColor = hex;
       btn.setAttribute('aria-label', `Color ${hex}`);
       btn.addEventListener('click', () => onPick(hex));
@@ -2301,11 +2905,11 @@
     custom.title = 'Elegir color personalizado';
     const inp = document.createElement('input');
     inp.type = 'color';
-    inp.value = activeColor;
-    inp.addEventListener('input', () => onPick(inp.value));
+    inp.value = activeColor || '#FFFFFF';
+    inp.addEventListener('input', () => onPick(inp.value.toUpperCase()));
     const sw = document.createElement('span');
     sw.className = 'color-swatch';
-    sw.style.backgroundColor = activeColor;
+    sw.style.backgroundColor = activeColor || '#FFFFFF';
     const lbl = document.createElement('span');
     lbl.className = 'color-label';
     lbl.textContent = 'Otro';
@@ -2380,6 +2984,36 @@
     return row;
   }
 
+  function buildFontFamilySelect(activeFamilyId, onChange) {
+    const sel = document.createElement('select');
+    sel.className = 'inspector-select';
+    sel.setAttribute('aria-label', 'Tipografía');
+
+    const groups = [
+      ['sans', 'Sans-serif'],
+      ['serif', 'Serif'],
+      ['mono', 'Monoespacio'],
+    ];
+    const resolved = fontEngine.resolveFamilyId(activeFamilyId);
+
+    for (const [cat, groupLabel] of groups) {
+      const og = document.createElement('optgroup');
+      og.label = groupLabel;
+      for (const fam of fontEngine.CATALOG) {
+        if (fam.category !== cat) continue;
+        const opt = document.createElement('option');
+        opt.value = fam.id;
+        opt.textContent = fam.label;
+        if (fam.id === resolved) opt.selected = true;
+        og.appendChild(opt);
+      }
+      sel.appendChild(og);
+    }
+
+    sel.addEventListener('change', () => onChange(sel.value));
+    return sel;
+  }
+
   function renderInspector() {
     els.inspector.innerHTML = '';
     const page = getActivePage();
@@ -2405,7 +3039,15 @@
       const sec = document.createElement('section');
       sec.className = 'inspector-section';
       sec.innerHTML = `<div class="settings-header"><span class="section-label">Herramienta de selección</span></div>
-        <p class="footer-note" style="text-align:left;margin:0">Haz clic sobre cualquier elemento para moverlo, cambiar su tamaño o editar propiedades, o selecciona una herramienta arriba.</p>`;
+        <p class="footer-note" style="text-align:left;margin:0">Haz clic sobre cualquier elemento para moverlo o cambiar su tamaño, o haz <b>doble clic</b> sobre cualquier texto del PDF para editarlo directamente.</p>`;
+      els.inspector.appendChild(sec);
+    }
+
+    if (mode === 'edit-text' && !sel) {
+      const sec = document.createElement('section');
+      sec.className = 'inspector-section';
+      sec.innerHTML = `<div class="settings-header"><span class="section-label">Editar texto existente</span></div>
+        <p class="footer-note" style="text-align:left;margin:0">Haz clic sobre cualquiera de los textos detectados en la hoja para reemplazarlo conservando su tipografía, tamaño, color, subrayado y fondo originales.</p>`;
       els.inspector.appendChild(sec);
     }
 
@@ -2415,7 +3057,7 @@
       sec.className = 'inspector-section';
       const head = document.createElement('div');
       head.className = 'settings-header';
-      head.innerHTML = `<span class="section-label">${sel ? 'Texto seleccionado' : 'Texto (haz clic en la hoja)'}</span>`;
+      head.innerHTML = `<span class="section-label">${sel ? 'Texto seleccionado' : 'Añadir texto nuevo'}</span>`;
       sec.appendChild(head);
 
       if (sel && sel.detectedStyle) {
@@ -2423,9 +3065,13 @@
         const metaBox = document.createElement('div');
         metaBox.className = 'editor-detected-meta';
         const tags = [ds.detectedFontName];
+        if (ds.mappedFontLabel && ds.mappedFontLabel !== ds.detectedFontName) {
+          tags[0] = `${ds.detectedFontName} → ${ds.mappedFontLabel}`;
+        }
         if (ds.bold) tags.push('Negrita');
         if (ds.italic) tags.push('Cursiva');
         if (ds.underline) tags.push('Subrayado');
+        if (ds.strikethrough) tags.push('Tachado');
         tags.push(`${ds.fontSize} pt`);
         const infoTop = document.createElement('span');
         infoTop.textContent = `Detectado: ${tags.join(' · ')}`;
@@ -2449,8 +3095,10 @@
           sel.bold = ds.bold;
           sel.italic = ds.italic;
           sel.underline = ds.underline;
+          sel.strikethrough = ds.strikethrough;
           sel.align = ds.align;
           sel.letterSpacing = ds.letterSpacing;
+          sel.lineHeightMult = ds.lineHeightMult || 1.25;
           sel.fontSize = ds.fontSize;
           sel.color = ds.color;
           sel.opaqueBg = ds.opaqueBg;
@@ -2482,18 +3130,10 @@
       famField.className = 'field';
       famField.innerHTML = '<span>Tipografía</span>';
       famField.appendChild(
-        buildPills(
-          [
-            ['helvetica', 'Helvetica'],
-            ['times', 'Times'],
-            ['courier', 'Courier'],
-          ],
-          target.fontFamily,
-          (v) => {
-            target.fontFamily = v;
-            refresh(Boolean(sel));
-          }
-        )
+        buildFontFamilySelect(target.fontFamily, (v) => {
+          target.fontFamily = v;
+          refresh(Boolean(sel));
+        })
       );
       sec.appendChild(famField);
 
@@ -2501,34 +3141,21 @@
       styleField.className = 'field';
       styleField.innerHTML = '<span>Estilo</span>';
       const styleRow = document.createElement('div');
-      styleRow.className = 'inspector-row-3';
-      const boldBtn = document.createElement('button');
-      boldBtn.type = 'button';
-      boldBtn.className = `inspector-pill-btn${target.bold ? ' is-active' : ''}`;
-      boldBtn.textContent = 'Negrita';
-      boldBtn.addEventListener('click', () => {
-        target.bold = !target.bold;
-        refresh(Boolean(sel));
-      });
-      const italBtn = document.createElement('button');
-      italBtn.type = 'button';
-      italBtn.className = `inspector-pill-btn${target.italic ? ' is-active' : ''}`;
-      italBtn.textContent = 'Cursiva';
-      italBtn.addEventListener('click', () => {
-        target.italic = !target.italic;
-        refresh(Boolean(sel));
-      });
-      const underBtn = document.createElement('button');
-      underBtn.type = 'button';
-      underBtn.className = `inspector-pill-btn${target.underline ? ' is-active' : ''}`;
-      underBtn.textContent = 'Subrayado';
-      underBtn.addEventListener('click', () => {
-        target.underline = !target.underline;
-        refresh(Boolean(sel));
-      });
-      styleRow.appendChild(boldBtn);
-      styleRow.appendChild(italBtn);
-      styleRow.appendChild(underBtn);
+      styleRow.className = 'inspector-row-2';
+
+      const makeToggle = (lbl, active, onClick) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `inspector-pill-btn${active ? ' is-active' : ''}`;
+        b.textContent = lbl;
+        b.addEventListener('click', onClick);
+        return b;
+      };
+
+      styleRow.appendChild(makeToggle('Negrita', target.bold, () => { target.bold = !target.bold; refresh(Boolean(sel)); }));
+      styleRow.appendChild(makeToggle('Cursiva', target.italic, () => { target.italic = !target.italic; refresh(Boolean(sel)); }));
+      styleRow.appendChild(makeToggle('Subrayado', target.underline, () => { target.underline = !target.underline; refresh(Boolean(sel)); }));
+      styleRow.appendChild(makeToggle('Tachado', target.strikethrough, () => { target.strikethrough = !target.strikethrough; refresh(Boolean(sel)); }));
       styleField.appendChild(styleRow);
       sec.appendChild(styleField);
 
@@ -2551,9 +3178,9 @@
       );
       sec.appendChild(alignField);
 
-      const metricsRow = document.createElement('div');
-      metricsRow.className = 'inspector-row-2';
-      metricsRow.appendChild(
+      const metricsRow1 = document.createElement('div');
+      metricsRow1.className = 'inspector-row-2';
+      metricsRow1.appendChild(
         buildStepper(
           'Tamaño',
           `${target.fontSize} pt`,
@@ -2562,13 +3189,13 @@
             refresh(Boolean(sel));
           },
           () => {
-            target.fontSize = Number(Math.min(64, target.fontSize + 0.5).toFixed(1));
+            target.fontSize = Number(Math.min(72, target.fontSize + 0.5).toFixed(1));
             refresh(Boolean(sel));
           }
         )
       );
       const curTrack = Number((target.letterSpacing || 0).toFixed(1));
-      metricsRow.appendChild(
+      metricsRow1.appendChild(
         buildStepper(
           'Espaciado',
           `${curTrack} pt`,
@@ -2582,7 +3209,41 @@
           }
         )
       );
-      sec.appendChild(metricsRow);
+      sec.appendChild(metricsRow1);
+
+      const metricsRow2 = document.createElement('div');
+      metricsRow2.className = 'inspector-row-2';
+      const curLh = Number((target.lineHeightMult || 1.25).toFixed(2));
+      metricsRow2.appendChild(
+        buildStepper(
+          'Interlineado',
+          `${curLh}×`,
+          () => {
+            target.lineHeightMult = Number(Math.max(0.95, curLh - 0.05).toFixed(2));
+            refresh(Boolean(sel));
+          },
+          () => {
+            target.lineHeightMult = Number(Math.min(2.2, curLh + 0.05).toFixed(2));
+            refresh(Boolean(sel));
+          }
+        )
+      );
+      const curOp = Math.round((target.opacity ?? 1) * 100);
+      metricsRow2.appendChild(
+        buildStepper(
+          'Opacidad',
+          `${curOp}%`,
+          () => {
+            target.opacity = Number(Math.max(0.1, (curOp - 10) / 100).toFixed(2));
+            refresh(Boolean(sel));
+          },
+          () => {
+            target.opacity = Number(Math.min(1, (curOp + 10) / 100).toFixed(2));
+            refresh(Boolean(sel));
+          }
+        )
+      );
+      sec.appendChild(metricsRow2);
 
       const cField = document.createElement('div');
       cField.className = 'field';
@@ -2714,7 +3375,6 @@
     }
 
     if (mode === 'shape') {
-      const target = sel || d;
       const sec = document.createElement('section');
       sec.className = 'inspector-section';
       sec.innerHTML = `<div class="settings-header"><span class="section-label">${sel ? 'Forma seleccionada' : 'Formas y símbolos'}</span></div>`;
@@ -2801,8 +3461,8 @@
     if (mode === 'whiteout') {
       const sec = document.createElement('section');
       sec.className = 'inspector-section';
-      sec.innerHTML = `<div class="settings-header"><span class="section-label">Blanquear zona</span></div>
-        <p class="footer-note" style="text-align:left;margin:0">Arrastra sobre el documento para cubrir texto o marcas no deseadas con un rectángulo blanco opaco.</p>`;
+      sec.innerHTML = `<div class="settings-header"><span class="section-label">Blanquear o cubrir zona</span></div>
+        <p class="footer-note" style="text-align:left;margin:0">Arrastra sobre el área a cubrir. Se muestrea automáticamente el color real del fondo de la hoja (puedes ajustarlo abajo).</p>`;
       if (sel) {
         const cField = document.createElement('div');
         cField.className = 'field';
@@ -2810,6 +3470,7 @@
         cField.appendChild(
           buildSwatchRow(sel.color || '#FFFFFF', (hex) => {
             sel.color = hex;
+            sel.autoSampled = false;
             refresh(true);
           })
         );
@@ -2913,7 +3574,6 @@
     }
 
     if (mode === 'link') {
-      const target = sel || d;
       const sec = document.createElement('section');
       sec.className = 'inspector-section';
       sec.innerHTML = `<div class="settings-header"><span class="section-label">${sel ? 'Enlace seleccionado' : 'Enlace en PDF'}</span></div>`;
@@ -3068,7 +3728,6 @@
     const w = Math.max(36, img.width * scale);
     const h = Math.max(36, img.height * scale);
 
-    // Convertir WEBP a PNG transparente para pdf-lib
     let exportMime = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
     let exportUrl = dataUrl;
     if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
@@ -3193,7 +3852,6 @@
     editorState.pendingSignatureId = sig.id;
     closeSignatureModal();
 
-    // Si el usuario está en la página, colocarla al centro automáticamente para feedback inmediato
     const page = getActivePage();
     if (page) {
       const dims = getPageVisualDims(page);
@@ -3341,14 +3999,14 @@
   }
 
   // =========================================================
-  // EXPORTACIÓN EXACTA CON PDF-LIB
+  // EXPORTACIÓN EXACTA CON PDF-LIB + @PDF-LIB/FONTKIT
   // =========================================================
   async function dataUrlToBytes(dataUrl) {
     const res = await fetch(dataUrl);
     return new Uint8Array(await res.arrayBuffer());
   }
 
-  async function stampItemOnPdfPage(outDoc, pdfPage, pageBox, totalRot, visualW, visualH, item, fontCache, imageCache, pendingLinks) {
+  async function stampItemOnPdfPage(outDoc, pdfPage, pageBox, totalRot, visualW, visualH, item, imageCache, pendingLinks) {
     const { rgb, degrees } = window.PDFLib;
     const toColor = (hex) => {
       const [r, g, b] = shared.hexToRgbTuple(hex);
@@ -3511,26 +4169,28 @@
     }
 
     if (item.kind === 'text') {
-      const fKey = `${item.fontFamily}|${item.bold ? 1 : 0}|${item.italic ? 1 : 0}`;
-      let font = fontCache.get(fKey);
-      if (!font) {
-        font = await outDoc.embedFont(getStandardFontEnum(item.fontFamily, item.bold, item.italic));
-        fontCache.set(fKey, font);
-      }
+      const famId = fontEngine.resolveFamilyId(item.fontFamily);
+      const font = await fontEngine.embedFontIntoDoc(outDoc, famId, item.bold, item.italic);
       const pad = item.fromDetectedRun ? 0 : 2;
-      const innerW = Math.max(20, item.w - pad * 2);
+      const tAngle = item.textAngle || 0;
+      const isRotatedText = tAngle !== 0;
+      const innerW = isRotatedText ? Math.max(item.advW || 100, item.w, item.h) : Math.max(20, item.w - pad * 2);
       const lines = wrapTextLines(item.text, innerW, item.fontSize, font);
       const asc = font.heightAtSize(item.fontSize, { descender: false });
-      const lineH = item.fontSize * 1.25;
-      const boxH = Math.max(item.h, pad * 2 + lines.length * lineH);
+      const lineMult = item.lineHeightMult || 1.25;
+      const lineH = item.fontSize * lineMult;
+      const boxH = isRotatedText ? item.h : Math.max(item.h, pad * 2 + lines.length * lineH);
       const ls = item.letterSpacing || 0;
-      const align = item.align || 'left';
+      const align = isRotatedText ? 'left' : (item.align || 'left');
+      const itemOpacity = item.opacity ?? 1;
 
       const lineCoords = lines.map((line) => {
         const lineW = measureTrackedTextWidth(line, item.fontSize, font, ls);
-        let lineX = item.x + pad;
-        if (align === 'center') lineX = item.x + pad + Math.max(0, (innerW - lineW) / 2);
-        else if (align === 'right') lineX = item.x + pad + Math.max(0, innerW - lineW);
+        let lineX = isRotatedText ? 0 : item.x + pad;
+        if (!isRotatedText) {
+          if (align === 'center') lineX = item.x + pad + Math.max(0, (innerW - lineW) / 2);
+          else if (align === 'right') lineX = item.x + pad + Math.max(0, innerW - lineW);
+        }
         return { line, lineX, lineW };
       });
 
@@ -3552,6 +4212,7 @@
               y: bgPt.y,
               width: cover.w,
               height: cover.h,
+              opacity: itemOpacity,
               rotate: degrees(bgPt.rotateDeg),
             });
             drewPatch = true;
@@ -3566,50 +4227,83 @@
             width: cover.w,
             height: cover.h,
             color: toColor(item.bgColor || '#FFFFFF'),
+            opacity: itemOpacity,
             rotate: degrees(bgPt.rotateDeg),
           });
         }
       }
 
       const txtColor = toColor(item.color || '#1C1C1E');
+      const decoThick = Math.max(0.8, item.fontSize * 0.07);
+      const dxAnchor = isRotatedText ? item.x - (item.origBoxX ?? item.x) : 0;
+      const dyAnchor = isRotatedText ? item.y - (item.origBoxY ?? item.y) : 0;
+      const axBase = isRotatedText ? (item.origAnchorX ?? item.x) + dxAnchor : 0;
+      const ayBase = isRotatedText ? (item.origAnchorY ?? item.y) + dyAnchor : 0;
+      const rad = (tAngle * Math.PI) / 180;
+      const cosR = Math.cos(rad);
+      const sinR = Math.sin(rad);
+
       lineCoords.forEach(({ line, lineX, lineW }, idx) => {
         if (!line) return;
-        const baselineFromTop = item.y + pad + asc + idx * lineH;
-        if (Math.abs(ls) >= 0.05) {
-          let cursorX = lineX;
+        const visOriginX = isRotatedText ? axBase - sinR * (idx * lineH) : lineX;
+        const visOriginY = isRotatedText ? ayBase + cosR * (idx * lineH) : item.y + pad + asc + idx * lineH;
+
+        if (Math.abs(ls) >= 0.04) {
+          let adv = 0;
           for (const ch of line) {
-            const pt = shared.visualToPdfPoint(cursorX, visualH - baselineFromTop, pageBox, totalRot);
+            const cxVis = visOriginX + cosR * adv;
+            const cyVis = visOriginY + sinR * adv;
+            const pt = shared.visualToPdfPoint(cxVis, visualH - cyVis, pageBox, totalRot);
             pdfPage.drawText(ch, {
               x: pt.x,
               y: pt.y,
               size: item.fontSize,
               font,
               color: txtColor,
-              rotate: degrees(pt.rotateDeg),
+              opacity: itemOpacity,
+              rotate: degrees((pt.rotateDeg - tAngle + 360) % 360),
             });
-            cursorX += font.widthOfTextAtSize(ch, item.fontSize) + ls;
+            adv += font.widthOfTextAtSize(ch, item.fontSize) + ls;
           }
         } else {
-          const pt = shared.visualToPdfPoint(lineX, visualH - baselineFromTop, pageBox, totalRot);
+          const pt = shared.visualToPdfPoint(visOriginX, visualH - visOriginY, pageBox, totalRot);
           pdfPage.drawText(line, {
             x: pt.x,
             y: pt.y,
             size: item.fontSize,
             font,
             color: txtColor,
-            rotate: degrees(pt.rotateDeg),
+            opacity: itemOpacity,
+            rotate: degrees((pt.rotateDeg - tAngle + 360) % 360),
           });
         }
 
         if (item.underline && line.trim()) {
-          const uY = baselineFromTop + Math.max(1.2, item.fontSize * 0.12);
-          const u1 = shared.visualToPdfPoint(lineX, visualH - uY, pageBox, totalRot);
-          const u2 = shared.visualToPdfPoint(lineX + lineW, visualH - uY, pageBox, totalRot);
+          const uOff = Math.max(1.1, item.fontSize * 0.12);
+          const ux1 = visOriginX - sinR * uOff;
+          const uy1 = visOriginY + cosR * uOff;
+          const u1 = shared.visualToPdfPoint(ux1, visualH - uy1, pageBox, totalRot);
+          const u2 = shared.visualToPdfPoint(ux1 + cosR * lineW, visualH - (uy1 + sinR * lineW), pageBox, totalRot);
           pdfPage.drawLine({
             start: { x: u1.x, y: u1.y },
             end: { x: u2.x, y: u2.y },
-            thickness: Math.max(0.8, item.fontSize * 0.07),
+            thickness: decoThick,
             color: txtColor,
+            opacity: itemOpacity,
+          });
+        }
+        if (item.strikethrough && line.trim()) {
+          const sOff = -asc * 0.34;
+          const sx1 = visOriginX - sinR * sOff;
+          const sy1 = visOriginY + cosR * sOff;
+          const s1 = shared.visualToPdfPoint(sx1, visualH - sy1, pageBox, totalRot);
+          const s2 = shared.visualToPdfPoint(sx1 + cosR * lineW, visualH - (sy1 + sinR * lineW), pageBox, totalRot);
+          pdfPage.drawLine({
+            start: { x: s1.x, y: s1.y },
+            end: { x: s2.x, y: s2.y },
+            thickness: decoThick,
+            color: txtColor,
+            opacity: itemOpacity,
           });
         }
       });
@@ -3619,8 +4313,9 @@
   async function buildEditedPdfBytes() {
     commitInlineTextIfAny();
     const outDoc = await window.PDFLib.PDFDocument.create();
+    fontEngine.ensureFontkit(outDoc);
+
     const loadedSources = new Map();
-    const fontCache = new Map();
     const imageCache = new Map();
     const pendingLinks = [];
 
@@ -3645,7 +4340,7 @@
       const box = shared.getEffectivePageBox(pdfPage);
 
       for (const item of page.items) {
-        await stampItemOnPdfPage(outDoc, pdfPage, box, totalRot, visualW, visualH, item, fontCache, imageCache, pendingLinks);
+        await stampItemOnPdfPage(outDoc, pdfPage, box, totalRot, visualW, visualH, item, imageCache, pendingLinks);
       }
     }
 
@@ -3777,11 +4472,18 @@
     els.interactionLayer.addEventListener('pointermove', onInteractionPointerMove);
     els.interactionLayer.addEventListener('pointerup', onInteractionPointerUp);
     els.interactionLayer.addEventListener('pointercancel', onInteractionPointerUp);
-    els.interactionLayer.addEventListener('dblclick', (e) => {
+    els.interactionLayer.addEventListener('dblclick', async (e) => {
       const page = getActivePage();
-      if (!page) return;
-      const hit = hitTestPageItem(page, canvasCoordsFromEvent(e));
-      if (hit && hit.kind === 'text') startInlineTextEdit(hit);
+      if (!page || !editorState.cachedPageRender) return;
+      const pt = canvasCoordsFromEvent(e);
+      const hit = hitTestPageItem(page, pt);
+      if (hit && hit.kind === 'text') {
+        await startInlineTextEdit(hit);
+        return;
+      }
+      if (editorState.activeTool === 'select' || editorState.activeTool === 'edit-text') {
+        await editDetectedRunAtPoint(page, pt);
+      }
     });
 
     els.inlineTextarea.addEventListener('blur', commitInlineTextIfAny);
@@ -3912,7 +4614,7 @@
     window.addEventListener('keydown', (e) => {
       const editorEl = document.getElementById('editor-workspace');
       if (!editorEl || editorEl.hidden) return;
-      const inField = e.target.closest('input, textarea');
+      const inField = e.target.closest('input, textarea, select');
 
       if (e.key === 'Escape') {
         if (!els.signModal.hidden) closeSignatureModal();
@@ -3973,6 +4675,8 @@
     getState: () => editorState,
     clearDocument,
     analyzeRunAesthetics,
+    findNearestNeighborStyle,
+    samplePerimeterBackground,
     selectTool,
     openSignatureModal,
     insertQuickStamp,
