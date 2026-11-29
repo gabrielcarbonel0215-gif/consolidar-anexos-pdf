@@ -1416,7 +1416,7 @@
       if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
       e.preventDefault();
       clearPolaroidDrag();
-      const card = e.target.closest('.polaroid-card');
+      const card = e.target.closest('button.polaroid-card');
       if (card) card.classList.add('is-dragover');
     });
 
@@ -1429,6 +1429,7 @@
       clearPolaroidDrag();
       if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
       e.preventDefault();
+      if (e.target.closest('#savialex-ext-link')) return;
       const files = e.dataTransfer.files;
       if (e.target.closest('#open-unir-btn')) {
         showScreen('unir', true);
