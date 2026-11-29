@@ -21,7 +21,7 @@
     mono: '600 32px "Courier New", Courier, monospace',
   };
 
-  const MAX_SAMPLE_CACHE = 6;
+  const MAX_SAMPLE_CACHE = 4;
   const MAX_THUMB_CACHE = 60;
 
   const editorState = {
@@ -348,16 +348,36 @@
     return Math.max(0, baseW + (text.length - 1) * letterSpacing);
   }
 
+  function clampRectToBounds(rect, clamp) {
+    if (!clamp) return rect;
+    const left = clamp.left != null ? Math.max(clamp.left, rect.x) : rect.x;
+    const top = clamp.top != null ? Math.max(clamp.top, rect.y) : rect.y;
+    const rightLimit = clamp.right != null ? clamp.right : Infinity;
+    const botLimit = clamp.bot != null ? clamp.bot : Infinity;
+    const right = Math.min(rightLimit, rect.x + rect.w);
+    const bot = Math.min(botLimit, rect.y + rect.h);
+    return {
+      x: left,
+      y: top,
+      w: Math.max(2, right - left),
+      h: Math.max(2, bot - top),
+    };
+  }
+
   function getTextCoverageBox(item, pad, lineCoords, boxH) {
+    const clamp = item.coverClamp || null;
     if (item.textAngle && item.textAngle !== 0 && item.origCover) {
       const dx = item.x - (item.origBoxX ?? item.x);
       const dy = item.y - (item.origBoxY ?? item.y);
-      return {
-        x: Math.max(0, item.origCover.x + dx),
-        y: Math.max(0, item.origCover.y + dy),
-        w: item.origCover.w,
-        h: item.origCover.h,
-      };
+      return clampRectToBounds(
+        {
+          x: Math.max(0, item.origCover.x + dx),
+          y: Math.max(0, item.origCover.y + dy),
+          w: item.origCover.w,
+          h: item.origCover.h,
+        },
+        dx === 0 && dy === 0 ? clamp : null
+      );
     }
     if (item.fromDetectedRun && lineCoords.length > 0) {
       let minX = Infinity;
@@ -371,31 +391,33 @@
         minX = item.x;
         maxX = item.x + Math.min(item.w, 24);
       }
-      const lineMult = item.lineHeightMult || 1.25;
+      const oc = item.origCover;
+      const lineMult = item.lineHeightMult || 1.12;
+      const curTop = oc && lineCoords.length === 1 ? Math.max(item.y, oc.y) : Math.max(0, item.y);
       const tightH =
         lineCoords.length === 1
-          ? item.fontSize * 1.05 + (item.underline ? Math.max(1.5, item.fontSize * 0.18) : 1.0)
-          : boxH + (item.underline ? Math.max(2, item.fontSize * 0.22) : Math.max(1.2, item.fontSize * (lineMult - 1.15)));
+          ? Math.max(item.fontSize * 0.96, (oc ? oc.h : item.fontSize * 1.02)) +
+            (item.underline ? Math.max(1.2, item.fontSize * 0.14) : 0.4)
+          : boxH + (item.underline ? Math.max(1.5, item.fontSize * 0.18) : Math.max(1, item.fontSize * (lineMult - 1.1)));
       const cur = {
-        x: Math.max(0, minX - 1.5),
-        y: Math.max(0, item.y - 0.5),
-        w: Math.max(12, maxX - minX + 3),
+        x: Math.max(0, minX - 0.8),
+        y: curTop,
+        w: Math.max(8, maxX - minX + 1.8),
         h: tightH,
       };
-      if (item.origCover) {
-        const oc = item.origCover;
-        const nearOrigin = Math.hypot(cur.x - oc.x, cur.y - oc.y) <= Math.max(80, item.w * 1.2);
+      if (oc) {
+        const nearOrigin = Math.hypot(cur.x - oc.x, cur.y - oc.y) <= Math.max(80, (item.advW || item.w) * 1.25);
         if (nearOrigin) {
           const x0 = Math.min(oc.x, cur.x);
           const y0 = Math.min(oc.y, cur.y);
           const x1 = Math.max(oc.x + oc.w, cur.x + cur.w);
           const y1 = Math.max(oc.y + oc.h, cur.y + cur.h);
-          return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+          return clampRectToBounds({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, clamp);
         }
       }
-      return cur;
+      return clampRectToBounds(cur, clamp);
     }
-    return { x: item.x, y: item.y, w: item.w, h: boxH };
+    return clampRectToBounds({ x: item.x, y: item.y, w: item.w, h: boxH }, clamp);
   }
 
   async function getCleanPageSampleCanvas(page) {
@@ -404,7 +426,7 @@
     const existing = lruGet(editorState.sampleCanvasCache, key);
     if (existing) return existing;
 
-    const scale = 2;
+    const scale = 3;
     const cv = document.createElement('canvas');
     cv.width = Math.max(2, Math.round(dims.width * scale));
     cv.height = Math.max(2, Math.round(dims.height * scale));
@@ -481,6 +503,7 @@
     let lineX = 0;
     let lineY = 0;
     let leading = 0;
+    let textRenderMode = 0;
 
     let pendingSegs = [];
     let pendingRects = [];
@@ -541,7 +564,7 @@
       const recordTransformedSeg = (p1, p2, thick, hex) => {
         const dx = p2[0] - p1[0];
         const dy = p2[1] - p1[1];
-        if (Math.abs(dy) <= 1.2 && Math.abs(dx) >= 4 && thick <= 4.2) {
+        if (Math.abs(dy) <= 1.5 && Math.abs(dx) >= 4 && thick <= 6.0) {
           horizLines.push({
             x1: Math.min(p1[0], p2[0]),
             x2: Math.max(p1[0], p2[0]),
@@ -549,7 +572,7 @@
             thickness: thick,
             colorHex: hex,
           });
-        } else if (Math.abs(dx) <= 1.2 && Math.abs(dy) >= 8 && thick <= 4.2) {
+        } else if (Math.abs(dx) <= 1.5 && Math.abs(dy) >= 8 && thick <= 6.0) {
           vertLines.push({
             x: (p1[0] + p2[0]) / 2,
             y1: Math.min(p1[1], p2[1]),
@@ -590,13 +613,13 @@
           const maxY = Math.max(...pts.map((p) => p[1]));
           const w = maxX - minX;
           const h = maxY - minY;
-          if (w >= 4 && h > 0 && h <= 3.6) {
+          if (w >= 4 && h > 0 && h <= 6.0) {
             horizLines.push({ x1: minX, x2: maxX, y: (minY + maxY) / 2, thickness: h, colorHex: fillHex });
-          } else if (h >= 8 && w > 0 && w <= 3.6) {
+          } else if (h >= 8 && w > 0 && w <= 6.0) {
             vertLines.push({ x: (minX + maxX) / 2, y1: minY, y2: maxY, thickness: w, colorHex: fillHex });
           }
         }
-        if (pathPts.length >= 3 && pathPts.length <= 6 && pendingRects.length === 0) {
+        if (pathPts.length >= 3 && pathPts.length <= 8 && pendingRects.length === 0) {
           const tPts = pathPts.map(([px, py]) => applyMatrix2D(ctm, px, py));
           const minX = Math.min(...tPts.map((p) => p[0]));
           const maxX = Math.max(...tPts.map((p) => p[0]));
@@ -604,8 +627,10 @@
           const maxY = Math.max(...tPts.map((p) => p[1]));
           const w = maxX - minX;
           const h = maxY - minY;
-          if (w >= 4 && h > 0 && h <= 3.6) {
+          if (w >= 4 && h > 0 && h <= 6.0) {
             horizLines.push({ x1: minX, x2: maxX, y: (minY + maxY) / 2, thickness: h, colorHex: fillHex });
+          } else if (h >= 8 && w > 0 && w <= 6.0) {
+            vertLines.push({ x: (minX + maxX) / 2, y1: minY, y2: maxY, thickness: w, colorHex: fillHex });
           }
         }
       }
@@ -620,7 +645,7 @@
       const args = opList.argsArray[i];
 
       if (fn === OPS.save) {
-        stateStack.push({ ctm: ctm.slice(), fillHex, strokeHex, lineWidth, tm: tm.slice(), lineX, lineY, leading });
+        stateStack.push({ ctm: ctm.slice(), fillHex, strokeHex, lineWidth, tm: tm.slice(), lineX, lineY, leading, textRenderMode });
       } else if (fn === OPS.restore) {
         if (stateStack.length) {
           const prev = stateStack.pop();
@@ -632,11 +657,12 @@
           lineX = prev.lineX;
           lineY = prev.lineY;
           leading = prev.leading;
+          textRenderMode = prev.textRenderMode ?? 0;
         }
       } else if (fn === OPS.transform && args?.length >= 6) {
         ctm = Util.transform(ctm, args);
       } else if (fn === OPS.paintFormXObjectBegin) {
-        stateStack.push({ ctm: ctm.slice(), fillHex, strokeHex, lineWidth, tm: tm.slice(), lineX, lineY, leading });
+        stateStack.push({ ctm: ctm.slice(), fillHex, strokeHex, lineWidth, tm: tm.slice(), lineX, lineY, leading, textRenderMode });
         if (args && Array.isArray(args[0]) && args[0].length === 6) {
           ctm = Util.transform(ctm, args[0]);
         }
@@ -651,9 +677,12 @@
           lineX = prev.lineX;
           lineY = prev.lineY;
           leading = prev.leading;
+          textRenderMode = prev.textRenderMode ?? 0;
         }
       } else if (fn === OPS.setLineWidth && args?.length >= 1) {
         lineWidth = Number(args[0]) || 1;
+      } else if (fn === OPS.setTextRenderingMode && args?.length >= 1) {
+        textRenderMode = Number(args[0]) || 0;
       } else if (fn === OPS.setFillRGBColor || fn === OPS.setFillGray || fn === OPS.setFillCMYKColor) {
         const hex = parseColorOp(fn, args);
         if (hex) fillHex = hex;
@@ -721,8 +750,9 @@
         }
         const rawPt = applyMatrix2D(tm, lineX, lineY);
         const visPt = applyMatrix2D(ctm, rawPt[0], rawPt[1]);
+        const isFaux = textRenderMode === 2 || textRenderMode === 6 || (textRenderMode === 1 && lineWidth >= 0.35);
         colorsSet.add(fillHex);
-        textOps.push({ x: visPt[0], y: visPt[1], fillHex });
+        textOps.push({ x: visPt[0], y: visPt[1], fillHex, fauxBold: isFaux });
       }
     }
 
@@ -765,22 +795,30 @@
     return false;
   }
 
-  function findNearestTextOpColor(vecCtx, x, baselineY, fontSize) {
-    if (!vecCtx?.textOps?.length) return null;
+  function findNearestTextOpInfo(vecCtx, x, baselineY, fontSize) {
+    if (!vecCtx?.textOps?.length) return { fillHex: null, fauxBold: false };
     const tol = Math.max(18, fontSize * 1.8);
     let best = null;
     let bestScore = Infinity;
+    let closeDupOps = 0;
+
     for (const op of vecCtx.textOps) {
       const dy = Math.abs(op.y - baselineY);
-      if (dy > tol * 0.65) continue;
       const dx = Math.abs(op.x - x);
+      if (dx <= 0.9 && dy <= 0.9) {
+        closeDupOps += 1;
+      }
+      if (dy > tol * 0.65) continue;
       const score = dy * 2.5 + dx;
       if (dx <= Math.max(40, fontSize * 4) && score < bestScore) {
         bestScore = score;
-        best = op.fillHex;
+        best = op;
       }
     }
-    return best;
+    return {
+      fillHex: best ? best.fillHex : null,
+      fauxBold: Boolean(best?.fauxBold || closeDupOps >= 2),
+    };
   }
 
   async function extractPageTextRuns(page) {
@@ -801,6 +839,49 @@
     const content = await pdfPage.getTextContent();
     const styles = content.styles || {};
 
+    const measCv = document.createElement('canvas');
+    const measCtx = measCv.getContext('2d');
+    const splitSegments = (str, totalW, fontInfo, roundedFs) => {
+      const hasMulti = /\t|\s{3,}/.test(str);
+      if (!hasMulti) {
+        const lead = str.length - str.trimStart().length;
+        const trimmed = str.trim();
+        if (!trimmed) return [];
+        if (lead === 0 && str.trimEnd().length === str.length) {
+          return [{ text: trimmed, offsetRatio: 0, widthRatio: 1 }];
+        }
+        measCtx.font = fontEngine.getCanvasFontCss(fontInfo.fontFamily, fontInfo.bold, fontInfo.italic, roundedFs);
+        const fullMeas = Math.max(1, measCtx.measureText(str).width);
+        const startRatio = measCtx.measureText(str.slice(0, lead)).width / fullMeas;
+        const segRatio = measCtx.measureText(trimmed).width / fullMeas;
+        return [{ text: trimmed, offsetRatio: startRatio, widthRatio: Math.max(0.05, segRatio) }];
+      }
+      measCtx.font = fontEngine.getCanvasFontCss(fontInfo.fontFamily, fontInfo.bold, fontInfo.italic, roundedFs);
+      const fullMeas = Math.max(1, measCtx.measureText(str.replace(/\t/g, '    ')).width);
+      const parts = [];
+      const tokRe = /\S+(?: (?:\S)|\s{1,2}(?=\S))*\S*|\S+/g;
+      // Recorrer bloques separados por tabulador o >= 3 espacios consecutivos
+      let cursor = 0;
+      const sepRe = /\t|\s{3,}/g;
+      let match;
+      const ranges = [];
+      while ((match = sepRe.exec(str)) !== null) {
+        if (match.index > cursor) ranges.push([cursor, match.index]);
+        cursor = match.index + match[0].length;
+      }
+      if (cursor < str.length) ranges.push([cursor, str.length]);
+      for (const [s0, s1] of ranges) {
+        const rawSlice = str.slice(s0, s1);
+        const trimmed = rawSlice.trim();
+        if (!trimmed) continue;
+        const leadIn = s0 + (rawSlice.length - rawSlice.trimStart().length);
+        const startRatio = measCtx.measureText(str.slice(0, leadIn).replace(/\t/g, '    ')).width / fullMeas;
+        const segRatio = measCtx.measureText(trimmed).width / fullMeas;
+        parts.push({ text: trimmed, offsetRatio: startRatio, widthRatio: Math.max(0.03, segRatio) });
+      }
+      return parts.length ? parts : [{ text: str.trim(), offsetRatio: 0, widthRatio: 1 }];
+    };
+
     const raw = [];
     for (const item of content.items) {
       if (!item.str || !item.str.trim()) continue;
@@ -809,7 +890,7 @@
       const glyphScaleY = Math.hypot(m[2], m[3]) || glyphScaleX;
       const fontSize = Math.max(6, glyphScaleX || glyphScaleY || item.height || 11);
       const roundedFs = Number((Math.round(fontSize * 2) / 2).toFixed(1));
-      const advW = Math.max(8, item.width || roundedFs * item.str.length * 0.55);
+      const fullAdvW = Math.max(6, item.width || roundedFs * item.str.length * 0.55);
 
       const rawDeg = (Math.atan2(m[1], m[0]) * 180) / Math.PI;
       const normDeg = ((rawDeg % 360) + 360) % 360;
@@ -819,26 +900,6 @@
       const uy = m[1] / glyphScaleX;
       const ax = m[2] / glyphScaleY;
       const ay = m[3] / glyphScaleY;
-
-      let boxX = m[4];
-      let boxY = m[5] - roundedFs * 0.96;
-      let boxW = advW;
-      let boxH = roundedFs * 1.24;
-
-      if (textAngle !== 0) {
-        const corners = [
-          [m[4] - ax * roundedFs * 0.24, m[5] - ay * roundedFs * 0.24],
-          [m[4] + ux * advW - ax * roundedFs * 0.24, m[5] + uy * advW - ay * roundedFs * 0.24],
-          [m[4] + ax * roundedFs * 0.96, m[5] + ay * roundedFs * 0.96],
-          [m[4] + ux * advW + ax * roundedFs * 0.96, m[5] + uy * advW + ay * roundedFs * 0.96],
-        ];
-        const xs = corners.map((c) => c[0]);
-        const ys = corners.map((c) => c[1]);
-        boxX = Math.min(...xs);
-        boxY = Math.min(...ys);
-        boxW = Math.max(8, Math.max(...xs) - boxX);
-        boxH = Math.max(8, Math.max(...ys) - boxY);
-      }
 
       let fontObj = null;
       if (item.fontName && pdfPage.commonObjs) {
@@ -851,36 +912,83 @@
         }
       }
       const fontInfo = fontEngine.classifyPdfFont(item.fontName, fontObj, styles[item.fontName], m);
-      const vectorColor = findNearestTextOpColor(vecCtx, m[4], m[5], roundedFs);
+      const subParts = splitSegments(item.str, fullAdvW, fontInfo, roundedFs);
 
-      raw.push({
-        x: boxX,
-        y: boxY,
-        w: boxW,
-        h: boxH,
-        advW,
-        anchorX: m[4],
-        anchorY: m[5],
-        baselineY: m[5],
-        textAngle,
-        fontSize: roundedFs,
-        fontName: item.fontName || '',
-        fontInfo,
-        vectorColor,
-        text: item.str,
-      });
+      for (const sp of subParts) {
+        const subOriginX = m[4] + ux * fullAdvW * sp.offsetRatio;
+        const subOriginY = m[5] + uy * fullAdvW * sp.offsetRatio;
+        const advW = Math.max(4, fullAdvW * sp.widthRatio);
+
+        let boxX = subOriginX;
+        let boxY = subOriginY - roundedFs * 0.86;
+        let boxW = advW;
+        let boxH = roundedFs * 1.12;
+
+        if (textAngle !== 0) {
+          const corners = [
+            [subOriginX - ax * roundedFs * 0.24, subOriginY - ay * roundedFs * 0.24],
+            [subOriginX + ux * advW - ax * roundedFs * 0.24, subOriginY + uy * advW - ay * roundedFs * 0.24],
+            [subOriginX + ax * roundedFs * 0.88, subOriginY + ay * roundedFs * 0.88],
+            [subOriginX + ux * advW + ax * roundedFs * 0.88, subOriginY + uy * advW + ay * roundedFs * 0.88],
+          ];
+          const xs = corners.map((c) => c[0]);
+          const ys = corners.map((c) => c[1]);
+          boxX = Math.min(...xs);
+          boxY = Math.min(...ys);
+          boxW = Math.max(6, Math.max(...xs) - boxX);
+          boxH = Math.max(6, Math.max(...ys) - boxY);
+        }
+
+        const opInfo = findNearestTextOpInfo(vecCtx, subOriginX, subOriginY, roundedFs);
+
+        raw.push({
+          x: boxX,
+          y: boxY,
+          w: boxW,
+          h: boxH,
+          advW,
+          anchorX: subOriginX,
+          anchorY: subOriginY,
+          baselineY: subOriginY,
+          textAngle,
+          fontSize: roundedFs,
+          fontName: item.fontName || '',
+          fontInfo,
+          vectorColor: opInfo.fillHex,
+          fauxBold: Boolean(opInfo.fauxBold),
+          text: sp.text,
+        });
+      }
     }
 
-    // Reconstrucción inteligente de líneas: misma orientación, línea base, fuente/tamaño/color compatibles y sin barreras de columna
+    // Ordenar y deduplicar impresiones superpuestas (faux-bold doble pasada) antes de agrupar líneas
     raw.sort((a, b) => {
       if (a.textAngle !== b.textAngle) return a.textAngle - b.textAngle;
       if (a.textAngle === 0) {
-        return Math.abs(a.baselineY - b.baselineY) < 3 ? a.x - b.x : a.baselineY - b.baselineY;
+        return Math.abs(a.baselineY - b.baselineY) < 2 ? a.x - b.x : a.baselineY - b.baselineY;
       }
       return a.y - b.y || a.x - b.x;
     });
-    const merged = [];
+
+    const dedupRaw = [];
     for (const seg of raw) {
+      const dup = dedupRaw.find(
+        (p) =>
+          p.textAngle === seg.textAngle &&
+          Math.abs(p.anchorY - seg.anchorY) <= 1.2 &&
+          Math.abs(p.anchorX - seg.anchorX) <= 1.2 &&
+          p.text.trim() === seg.text.trim()
+      );
+      if (dup) {
+        dup.fauxBold = true;
+      } else {
+        dedupRaw.push(seg);
+      }
+    }
+
+    // Reconstrucción estricta de líneas: separa columnas cuando el hueco supera ~2.1x el ancho de espacio
+    const merged = [];
+    for (const seg of dedupRaw) {
       const prev = merged[merged.length - 1];
       const sameAngle = prev && prev.textAngle === seg.textAngle && seg.textAngle === 0;
       const sameFont =
@@ -895,6 +1003,8 @@
         colorDistance(prev.vectorColor, seg.vectorColor) <= 22;
       const gap = prev ? seg.x - (prev.x + prev.w) : Infinity;
       const maxFs = prev ? Math.max(prev.fontSize, seg.fontSize) : seg.fontSize;
+      const estSpaceW = prev?.fontInfo?.category === 'mono' ? maxFs * 0.56 : maxFs * 0.28;
+      const maxWordGap = Math.max(4.0, estSpaceW * 2.15);
       const hasBarrier =
         prev && sameAngle && gap > 0
           ? hasVerticalBarrierBetween(vecCtx.vertLines, prev.x + prev.w - 1, seg.x + 1, seg.baselineY - maxFs * 0.35)
@@ -908,10 +1018,10 @@
         !hasBarrier &&
         Math.abs(prev.fontSize - seg.fontSize) <= 0.6 &&
         Math.abs(prev.baselineY - seg.baselineY) <= maxFs * 0.35 &&
-        gap <= maxFs * 1.18 &&
-        seg.x >= prev.x - 4
+        gap >= -Math.min(2.5, maxFs * 0.22) &&
+        gap <= maxWordGap
       ) {
-        const needSpace = gap > prev.fontSize * 0.18 && !prev.text.endsWith(' ') && !seg.text.startsWith(' ');
+        const needSpace = gap > prev.fontSize * 0.16 && !prev.text.endsWith(' ') && !seg.text.startsWith(' ');
         prev.text = `${prev.text}${needSpace ? ' ' : ''}${seg.text}`;
         const right = Math.max(prev.x + prev.w, seg.x + seg.w);
         prev.x = Math.min(prev.x, seg.x);
@@ -919,6 +1029,7 @@
         prev.advW = prev.w;
         prev.y = Math.min(prev.y, seg.y);
         prev.h = Math.max(prev.h, seg.h);
+        prev.fauxBold = prev.fauxBold || seg.fauxBold;
       } else {
         merged.push({ ...seg });
       }
@@ -1120,23 +1231,23 @@
     };
   }
 
-  function detectHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, sampleScale, canvasW, canvasH, run, kind) {
+  function findMatchingHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, sampleScale, canvasW, canvasH, run, kind) {
     const isStrike = kind === 'strike';
     const yMin = isStrike ? run.baselineY - run.fontSize * 0.56 : run.baselineY + run.fontSize * 0.03;
-    const yMax = isStrike ? run.baselineY - run.fontSize * 0.12 : run.baselineY + run.fontSize * 0.38;
+    const yMax = isStrike ? run.baselineY - run.fontSize * 0.12 : run.baselineY + run.fontSize * 0.34;
 
     // 1. Inspección vectorial exacta en OperatorList
     if (vecCtx?.horizLines?.length) {
       for (const ln of vecCtx.horizLines) {
         if (ln.y < yMin || ln.y > yMax) continue;
-        if (ln.thickness > Math.max(3, run.fontSize * 0.25)) continue;
-        // Evitar confundir bordes anchos de tabla completa con subrayado del texto
+        if (ln.thickness > Math.max(2.8, run.fontSize * 0.24)) continue;
+        // Evitar confundir bordes o divisores anchos de tabla completa con subrayado del texto
         const overlapLeft = Math.max(ln.x1, run.x - 4);
         const overlapRight = Math.min(ln.x2, run.x + run.w + 4);
         const overlapW = overlapRight - overlapLeft;
         const lineW = ln.x2 - ln.x1;
-        if (overlapW >= run.w * 0.52 && lineW <= Math.max(run.w * 2.1, run.w + 36)) {
-          return true;
+        if (overlapW >= run.w * 0.52 && lineW <= Math.max(run.w * 1.55, run.w + 22)) {
+          return { found: true, line: ln };
         }
       }
     }
@@ -1144,7 +1255,7 @@
     // 2. Respaldo por análisis de píxeles del lienzo limpio (útil si vino de XObject o imagen)
     const ix0 = Math.round(Math.max(0, run.x * sampleScale));
     const ix1 = Math.round(Math.min(canvasW - 1, (run.x + run.w) * sampleScale));
-    if (ix1 - ix0 < 6) return false;
+    if (ix1 - ix0 < 6) return { found: false, line: null };
     const uyStart = Math.round(Math.max(0, Math.min(canvasH - 1, yMin * sampleScale)));
     const uyEnd = Math.round(Math.max(0, Math.min(canvasH - 1, yMax * sampleScale)));
     const uxStep = Math.max(1, Math.floor((ix1 - ix0) / 48));
@@ -1160,10 +1271,142 @@
         }
       }
       if (totalCols >= 5 && hitCols / totalCols >= 0.72) {
-        return true;
+        return { found: true, line: null };
       }
     }
-    return false;
+    return { found: false, line: null };
+  }
+
+  function measureCanvasInkStrokeStats(readPx, isInkFn, px0, px1, py0, py1) {
+    if (px1 <= px0 || py1 <= py0) return null;
+    let sumInk = 0;
+    let totalSegments = 0;
+    let validRows = 0;
+    let minInkX = Infinity;
+    let maxInkX = -Infinity;
+    const widthPx = px1 - px0 + 1;
+
+    for (let py = py0; py <= py1; py += 1) {
+      let rowInk = 0;
+      let rowSegs = 0;
+      let inSeg = false;
+      let rMinX = Infinity;
+      let rMaxX = -Infinity;
+      for (let px = px0; px <= px1; px += 1) {
+        const ink = isInkFn(px, py);
+        if (ink) {
+          rowInk += 1;
+          if (!inSeg) {
+            rowSegs += 1;
+            inSeg = true;
+          }
+          if (px < rMinX) rMinX = px;
+          if (px > rMaxX) rMaxX = px;
+        } else {
+          inSeg = false;
+        }
+      }
+      // Ignorar filas continuas > 85% (tachados / bordes horizontales) para medir solo grosor de glifos
+      if (rowInk > 0 && rowInk / widthPx < 0.85) {
+        validRows += 1;
+        sumInk += rowInk;
+        totalSegments += rowSegs;
+        if (rMinX < minInkX) minInkX = rMinX;
+        if (rMaxX > maxInkX) maxInkX = rMaxX;
+      }
+    }
+
+    if (validRows < 3 || totalSegments < 6 || !Number.isFinite(minInkX)) return null;
+    const spanW = Math.max(1, maxInkX - minInkX + 1);
+    return {
+      meanRunLen: sumInk / totalSegments,
+      inkDensity: sumInk / (spanW * validRows),
+      segments: totalSegments,
+      spanW,
+    };
+  }
+
+  async function detectVisualBoldFromCanvas(famId, italic, run, sample, readPx, localBgAt, textRgb, safeBounds) {
+    const text = (run.text || '').trim();
+    if (!text || (run.textAngle || 0) !== 0) return false;
+    const s = sample.scale;
+    const cw = sample.canvas.width;
+    const ch = sample.canvas.height;
+
+    const px0 = Math.max(0, Math.round(Math.max(safeBounds.left, run.x - 1) * s));
+    const px1 = Math.min(cw - 1, Math.round(Math.min(safeBounds.right, run.x + run.w + 2) * s));
+    const py0 = Math.max(0, Math.round(Math.max(safeBounds.top, run.baselineY - run.fontSize * 0.64) * s));
+    const py1 = Math.min(ch - 1, Math.round(Math.min(safeBounds.bot, run.baselineY - run.fontSize * 0.04) * s));
+
+    const origStats = measureCanvasInkStrokeStats(
+      readPx,
+      (px, py) => {
+        const pix = readPx(px, py);
+        const bg = localBgAt(px, py);
+        const span = Math.max(48, colorDistance(textRgb, bg));
+        const dBg = colorDistance(pix, bg);
+        const dTxt = colorDistance(pix, textRgb);
+        return dBg / span >= 0.45 && dTxt <= dBg * 1.35;
+      },
+      px0,
+      px1,
+      py0,
+      py1
+    );
+    if (!origStats) return false;
+
+    await Promise.all([
+      fontEngine.ensureCanvasFont(famId, false, italic),
+      fontEngine.ensureCanvasFont(famId, true, italic),
+    ]);
+
+    const measureCandidate = (isBold) => {
+      const wPx = Math.max(20, Math.ceil((run.w + 24) * s));
+      const hPx = Math.max(16, Math.ceil(run.fontSize * 1.4 * s));
+      const basePy = Math.round(run.fontSize * 0.95 * s);
+      const cv = document.createElement('canvas');
+      cv.width = wPx;
+      cv.height = hPx;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, wPx, hPx);
+      ctx.fillStyle = '#000000';
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+      ctx.font = fontEngine.getCanvasFontCss(famId, isBold, italic, run.fontSize * s);
+      ctx.fillText(text, Math.round(4 * s), basePy);
+      const data = ctx.getImageData(0, 0, wPx, hPx).data;
+      const cPy0 = Math.max(0, Math.round(basePy - run.fontSize * 0.64 * s));
+      const cPy1 = Math.min(hPx - 1, Math.round(basePy - run.fontSize * 0.04 * s));
+      return measureCanvasInkStrokeStats(
+        null,
+        (x, y) => data[(y * wPx + x) * 4] <= 140,
+        0,
+        wPx - 1,
+        cPy0,
+        cPy1
+      );
+    };
+
+    const regStats = measureCandidate(false);
+    const boldStats = measureCandidate(true);
+    if (!regStats || !boldStats) return false;
+    if (boldStats.meanRunLen <= regStats.meanRunLen * 1.1) return false;
+
+    const strokeDiff = Math.max(0.15, boldStats.meanRunLen - regStats.meanRunLen);
+    const densDiff = Math.max(0.015, boldStats.inkDensity - regStats.inkDensity);
+    const ratioStroke = (origStats.meanRunLen - regStats.meanRunLen) / strokeDiff;
+    const ratioDens = (origStats.inkDensity - regStats.inkDensity) / densDiff;
+    const boldScore = ratioStroke * 0.62 + ratioDens * 0.38;
+
+    const regErr =
+      Math.abs(origStats.meanRunLen - regStats.meanRunLen) / Math.max(0.5, regStats.meanRunLen) +
+      0.7 * Math.abs(origStats.inkDensity - regStats.inkDensity) / Math.max(0.02, regStats.inkDensity);
+    const boldErr =
+      Math.abs(origStats.meanRunLen - boldStats.meanRunLen) / Math.max(0.5, boldStats.meanRunLen) +
+      0.7 * Math.abs(origStats.inkDensity - boldStats.inkDensity) / Math.max(0.02, boldStats.inkDensity);
+
+    return boldScore >= 0.54 && boldErr < regErr * 0.85 && origStats.meanRunLen > (regStats.meanRunLen + boldStats.meanRunLen) * 0.48;
   }
 
   async function analyzeRunAesthetics(page, run) {
@@ -1182,10 +1425,10 @@
     let bgMode = maxEdgeDiff > 14 ? 'patch' : 'solid';
     let bgPatchInfo = null;
     const baseCover = {
-      x: Math.max(0, run.x - 1.5),
-      y: Math.max(0, run.y - 1.0),
-      w: Math.min(dims.width - Math.max(0, run.x - 1.5), run.w + 3.0),
-      h: Math.min(dims.height - Math.max(0, run.y - 1.0), run.h + 2.0),
+      x: Math.max(0, run.x - 1.2),
+      y: Math.max(0, run.y - 0.5),
+      w: Math.min(dims.width - Math.max(0, run.x - 1.2), run.w + 2.4),
+      h: Math.min(dims.height - Math.max(0, run.y - 0.5), run.h + 1.2),
     };
     if (bgMode === 'patch') {
       bgPatchInfo = buildCoonsPatchDataUrl(baseCover, imgData, cw, ch, s);
@@ -1261,17 +1504,22 @@
     }
 
     // 3. Detectar subrayado y tachado (vectorial + píxeles)
-    const underline = detectHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, s, cw, ch, run, 'underline');
-    const strikethrough = detectHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, s, cw, ch, run, 'strike');
+    const underlineRes = findMatchingHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, s, cw, ch, run, 'underline');
+    const strikeRes = findMatchingHorizontalDecoration(vecCtx, readPx, localBgAt, textRgb, s, cw, ch, run, 'strike');
+    const underline = underlineRes.found;
+    const strikethrough = strikeRes.found;
 
-    // 4. Contexto aledaño vertical y horizontal (para no pisar líneas arriba/abajo ni columnas vecinas)
+    // 4. Contexto aledaño vertical/horizontal y líneas vectoriales para recorte estricto de origCover
     const tAngle = run.textAngle || 0;
     const allRuns = await extractPageTextRuns(page);
     const sameAngleRuns = allRuns.filter((o) => o !== run && (o.textAngle || 0) === tAngle);
 
     let aboveSib = null;
     let belowSib = null;
+    let leftBound = 16;
+    let rightBound = dims.width - 16;
     let finalCover;
+    let coverClamp = null;
 
     if (tAngle === 0) {
       const horizOverlap = (o) => o.x < run.x + run.w + 4 && o.x + o.w > run.x - 4;
@@ -1282,28 +1530,111 @@
         .filter((o) => horizOverlap(o) && o.y > run.y + run.fontSize * 0.45)
         .sort((a, b) => a.y - b.y)[0];
 
-      let coverTop = Math.max(0, run.y - 0.6);
+      const sameRowRuns = sameAngleRuns.filter(
+        (o) => Math.abs(o.baselineY - run.baselineY) <= run.fontSize * 0.6
+      );
+      const leftSib = sameRowRuns
+        .filter((o) => o.x + o.w <= run.x + 2)
+        .sort((a, b) => (b.x + b.w) - (a.x + a.w))[0];
+      const rightSib = sameRowRuns
+        .filter((o) => o.x >= run.x + run.w - 2)
+        .sort((a, b) => a.x - b.x)[0];
+
+      leftBound = leftSib ? leftSib.x + leftSib.w + 6 : 16;
+      rightBound = rightSib ? rightSib.x - 6 : dims.width - 16;
+      for (const vl of vecCtx.vertLines) {
+        if (run.baselineY >= vl.y1 - 2 && run.baselineY <= vl.y2 + 2) {
+          const halfT = (vl.thickness || 1) / 2;
+          if (vl.x <= run.x + 1 && vl.x + halfT + 1.5 > leftBound) leftBound = vl.x + halfT + 1.5;
+          if (vl.x >= run.x + run.w - 1 && vl.x - halfT - 1.5 < rightBound) rightBound = vl.x - halfT - 1.5;
+        }
+      }
+
+      // Límites estrictos respecto a todas las líneas horizontales vectoriales y vecinos superior/inferior
+      let clampTop = 0;
+      let clampBot = dims.height;
+      let clampLeft = leftSib ? leftSib.x + leftSib.w + 1 : 0;
+      let clampRight = rightSib ? rightSib.x - 1 : dims.width;
+
+      for (const vl of vecCtx.vertLines) {
+        if (run.baselineY >= vl.y1 - 2 && run.baselineY <= vl.y2 + 2) {
+          const halfT = (vl.thickness || 1) / 2;
+          if (vl.x <= run.x + 1) clampLeft = Math.max(clampLeft, vl.x + halfT + 0.6);
+          if (vl.x >= run.x + run.w - 1) clampRight = Math.min(clampRight, vl.x - halfT - 0.6);
+        }
+      }
+
+      for (const ln of vecCtx.horizLines) {
+        if (ln.x2 < run.x - 4 || ln.x1 > run.x + run.w + 4) continue;
+        if (ln === underlineRes.line || ln === strikeRes.line) continue;
+        const halfT = (ln.thickness || 1) / 2;
+        if (ln.y <= run.baselineY - run.fontSize * 0.56) {
+          clampTop = Math.max(clampTop, ln.y + halfT + 0.55);
+        } else if (ln.y >= run.baselineY + (underline ? run.fontSize * 0.24 : run.fontSize * 0.1)) {
+          clampBot = Math.min(clampBot, ln.y - halfT - 0.55);
+        }
+      }
+
       if (aboveSib) {
-        const aboveSafeFloor = aboveSib.baselineY + aboveSib.fontSize * 0.16;
+        const aboveSafeFloor = aboveSib.baselineY + aboveSib.fontSize * 0.15 + 0.4;
         if (aboveSafeFloor < run.baselineY - run.fontSize * 0.55) {
-          coverTop = Math.max(coverTop, aboveSafeFloor);
+          clampTop = Math.max(clampTop, aboveSafeFloor);
         }
       }
-      let coverBot = underline
-        ? Math.max(run.y + run.h + 0.6, run.baselineY + run.fontSize * 0.28)
-        : run.y + run.h + 0.6;
       if (belowSib) {
-        const belowSafeCeil = belowSib.y - 0.35;
-        if (belowSafeCeil > run.baselineY + (underline ? run.fontSize * 0.16 : 0.8)) {
-          coverBot = Math.min(coverBot, belowSafeCeil);
+        const belowSafeCeil = belowSib.baselineY - belowSib.fontSize * 0.8 - 0.4;
+        if (belowSafeCeil > run.baselineY + (underline ? run.fontSize * 0.18 : 0.6)) {
+          clampBot = Math.min(clampBot, belowSafeCeil);
         }
       }
-      coverBot = Math.min(dims.height, Math.max(coverTop + run.fontSize * 0.95, coverBot));
+      clampBot = Math.max(clampTop + 4, Math.min(dims.height, clampBot));
+      coverClamp = { top: clampTop, bot: clampBot, left: clampLeft, right: clampRight };
+
+      // Escaneo real del bounding box de píxeles de tinta sobre el canvas limpio (acotado dentro de clampTop..clampBot)
+      const scanX0 = Math.max(0, Math.round(Math.max(clampLeft, run.x - 1.5) * s));
+      const scanX1 = Math.min(cw - 1, Math.round(Math.min(clampRight, run.x + run.w + (underline ? 4 : 2)) * s));
+      const scanY0 = Math.max(0, Math.round(Math.max(clampTop, run.baselineY - run.fontSize * 1.0) * s));
+      const scanY1 = Math.min(ch - 1, Math.round(Math.min(clampBot, run.baselineY + run.fontSize * (underline ? 0.34 : 0.25)) * s));
+
+      let minInkPxX = Infinity;
+      let maxInkPxX = -Infinity;
+      let minInkPxY = Infinity;
+      let maxInkPxY = -Infinity;
+      for (let py = scanY0; py <= scanY1; py += 1) {
+        for (let px = scanX0; px <= scanX1; px += 1) {
+          const pix = readPx(px, py);
+          if (colorDistance(pix, localBgAt(px, py)) > 24) {
+            if (px < minInkPxX) minInkPxX = px;
+            if (px > maxInkPxX) maxInkPxX = px;
+            if (py < minInkPxY) minInkPxY = py;
+            if (py > maxInkPxY) maxInkPxY = py;
+          }
+        }
+      }
+
+      const padTight = 0.65;
+      let coverTop = Number.isFinite(minInkPxY)
+        ? Math.max(clampTop, minInkPxY / s - padTight)
+        : Math.max(clampTop, run.baselineY - run.fontSize * 0.85);
+      let coverBot = Number.isFinite(maxInkPxY)
+        ? Math.min(clampBot, maxInkPxY / s + padTight)
+        : Math.min(clampBot, run.baselineY + run.fontSize * (underline ? 0.24 : 0.2));
+      if (underline) {
+        coverBot = Math.max(coverBot, Math.min(clampBot, run.baselineY + run.fontSize * 0.22));
+      }
+      coverBot = Math.max(coverTop + Math.min(run.fontSize * 0.9, clampBot - clampTop), Math.min(clampBot, coverBot));
+
+      const coverLeft = Number.isFinite(minInkPxX)
+        ? Math.max(clampLeft, minInkPxX / s - 1.0)
+        : Math.max(clampLeft, run.x - 1.0);
+      const coverRight = Number.isFinite(maxInkPxX)
+        ? Math.min(clampRight, Math.max(run.x + run.w + 1.2, maxInkPxX / s + 1.5))
+        : Math.min(clampRight, run.x + run.w + (underline ? 4 : 2));
 
       finalCover = {
-        x: Math.max(0, run.x - 2),
+        x: Math.max(clampLeft, coverLeft),
         y: coverTop,
-        w: Math.min(dims.width - Math.max(0, run.x - 2), run.w + (underline ? 8 : 5)),
+        w: Math.max(6, coverRight - Math.max(clampLeft, coverLeft)),
         h: Math.max(4, coverBot - coverTop),
       };
     } else {
@@ -1319,63 +1650,66 @@
       bgPatchInfo = buildCoonsPatchDataUrl(finalCover, imgData, cw, ch, s);
     }
 
-    // 5. Fuente real en FontEngine + calibración de línea base y tracking/ancho horizontal
+    // 5. Fuente real en FontEngine + detección visual Regular vs Bold + calibración de ancho ~99%
     const fi = run.fontInfo || { fontFamily: 'liberation-sans', bold: false, italic: false, exactMatch: false, detectedFontName: 'Arial / Liberation Sans' };
     const famId = fontEngine.resolveFamilyId(fi.fontFamily);
-    const metricsFont = await fontEngine.getMetricsFont(famId, fi.bold, fi.italic);
+    let finalBold = Boolean(fi.bold || run.fauxBold);
+    if (!finalBold && tAngle === 0 && coverClamp) {
+      const visualBold = await detectVisualBoldFromCanvas(famId, fi.italic, run, sample, readPx, localBgAt, textRgb, coverClamp);
+      if (visualBold) finalBold = true;
+    }
+
+    const metricsFont = await fontEngine.getMetricsFont(famId, finalBold, fi.italic);
     const safeText = fontEngine.sanitizeTextForFont(run.text || '', metricsFont);
     const runAdvW = run.advW || run.w;
 
-    let letterSpacing = 0;
-    if (safeText.length >= 3) {
-      const naturalW = metricsFont.widthOfTextAtSize(safeText, run.fontSize);
-      const perChar = (runAdvW - naturalW) / (safeText.length - 1);
-      if (perChar >= 0.35 && perChar <= run.fontSize * 0.58) {
-        letterSpacing = Number(perChar.toFixed(2));
-      } else if (!fi.exactMatch && naturalW > runAdvW * 1.05 && perChar >= -run.fontSize * 0.08) {
-        // Ajuste fino negativo cuando se mapea una fuente condensada desconocida
-        letterSpacing = Number(Math.max(-0.55, perChar).toFixed(2));
+    let calibratedFs = run.fontSize;
+    if (!fi.exactMatch && safeText.length >= 3) {
+      const natW0 = metricsFont.widthOfTextAtSize(safeText, calibratedFs);
+      if (natW0 > 0 && Math.abs(runAdvW - natW0) / Math.max(8, runAdvW) > 0.03) {
+        const clampedRatio = Math.max(0.93, Math.min(1.04, runAdvW / natW0));
+        calibratedFs = Number((Math.round(calibratedFs * clampedRatio * 10) / 10).toFixed(1));
       }
     }
 
-    const asc = metricsFont.heightAtSize(run.fontSize, { descender: false });
-    let alignedY = Math.max(0, run.baselineY - asc);
-    let align = run.align || 'left';
-    let itemW = Math.max(run.w + 24, 90);
-    let itemX = run.x;
-    let itemH = Math.max(run.h + 4, run.fontSize * 1.25 + 4);
-
-    if (tAngle === 0) {
-      const sameRowRuns = sameAngleRuns.filter(
-        (o) => Math.abs(o.baselineY - run.baselineY) <= run.fontSize * 0.6
-      );
-      const leftSib = sameRowRuns
-        .filter((o) => o.x + o.w <= run.x + 2)
-        .sort((a, b) => (b.x + b.w) - (a.x + a.w))[0];
-      const rightSib = sameRowRuns
-        .filter((o) => o.x >= run.x + run.w - 2)
-        .sort((a, b) => a.x - b.x)[0];
-
-      let leftBound = leftSib ? leftSib.x + leftSib.w + 10 : 24;
-      let rightBound = rightSib ? rightSib.x - 10 : dims.width - 24;
-      for (const vl of vecCtx.vertLines) {
-        if (run.baselineY >= vl.y1 - 2 && run.baselineY <= vl.y2 + 2) {
-          if (vl.x <= run.x + 1 && vl.x + 4 > leftBound) leftBound = vl.x + 4;
-          if (vl.x >= run.x + run.w - 1 && vl.x - 4 < rightBound) rightBound = vl.x - 4;
+    let letterSpacing = 0;
+    if (safeText.length >= 2) {
+      const naturalW = metricsFont.widthOfTextAtSize(safeText, calibratedFs);
+      const relDiff = Math.abs(runAdvW - naturalW) / Math.max(8, runAdvW);
+      if (relDiff > 0.012) {
+        const perChar = (runAdvW - naturalW) / (safeText.length - 1);
+        const clampedPerChar = Math.max(-calibratedFs * 0.08, Math.min(calibratedFs * 0.48, perChar));
+        if (Math.abs(clampedPerChar) >= 0.03) {
+          letterSpacing = Number(clampedPerChar.toFixed(2));
         }
       }
+    }
 
+    const asc = metricsFont.heightAtSize(calibratedFs, { descender: false });
+    let alignedY = Math.max(0, run.baselineY - asc);
+    let align = run.align || 'left';
+    const calibratedW = Math.max(run.w, measureTrackedTextWidth(safeText, calibratedFs, metricsFont, letterSpacing));
+    let itemW = Math.max(28, calibratedW + 8);
+    let itemX = run.x;
+    let itemH = Math.max(calibratedFs * 1.1, run.h);
+    let columnMaxW = dims.width - itemX - 8;
+
+    if (tAngle === 0) {
       if (align === 'center') {
         const midX = run.x + run.w / 2;
-        const halfSpan = Math.max((run.w + 48) / 2, Math.min(midX - leftBound, rightBound - midX));
-        itemW = Math.min(dims.width - 16, Math.max(120, halfSpan * 2));
+        const halfSpan = Math.max((calibratedW + 24) / 2, Math.min(midX - leftBound, rightBound - midX));
+        itemW = Math.min(dims.width - 16, Math.max(60, halfSpan * 2));
         itemX = Math.max(0, Math.min(dims.width - itemW, midX - itemW / 2));
+        columnMaxW = itemW;
       } else if (align === 'right') {
         const rightEdge = run.x + run.w;
-        itemW = Math.min(dims.width - 16, Math.max(run.w + 36, rightEdge - leftBound));
+        const availLeftSpan = Math.max(calibratedW + 14, rightEdge - leftBound);
+        itemW = Math.min(dims.width - 16, Math.max(36, calibratedW + 12));
         itemX = Math.max(0, rightEdge - itemW);
+        columnMaxW = Math.min(dims.width - 16, availLeftSpan);
       } else {
-        itemW = Math.max(run.w + 24, Math.min(dims.width - itemX - 8, rightBound - itemX));
+        columnMaxW = Math.max(calibratedW + 16, Math.min(dims.width - itemX - 8, rightBound - itemX));
+        itemW = Math.min(columnMaxW, Math.max(24, calibratedW + 8));
       }
     } else {
       align = 'left';
@@ -1383,12 +1717,13 @@
       itemX = run.x;
       itemW = Math.max(run.w, 16);
       itemH = Math.max(run.h, 16);
+      columnMaxW = itemW;
     }
 
     // Estimar interlineado hacia la línea inferior si existe en la misma columna
-    let lineHeightMult = 1.25;
-    if (belowSib && Math.abs(belowSib.fontSize - run.fontSize) <= 1.5) {
-      const ratio = (belowSib.baselineY - run.baselineY) / run.fontSize;
+    let lineHeightMult = 1.12;
+    if (belowSib && Math.abs(belowSib.fontSize - calibratedFs) <= 1.5) {
+      const ratio = (belowSib.baselineY - run.baselineY) / calibratedFs;
       if (ratio >= 1.0 && ratio <= 2.2) {
         lineHeightMult = Number(ratio.toFixed(2));
       }
@@ -1400,40 +1735,43 @@
       y: alignedY,
       w: itemW,
       h: itemH,
+      columnMaxW,
       textAngle: tAngle,
       advW: runAdvW,
+      metricsAsc: asc,
       origAnchorX: run.anchorX ?? run.x,
       origAnchorY: run.anchorY ?? run.baselineY,
       origBoxX: itemX,
       origBoxY: alignedY,
       fontFamily: famId,
-      bold: fi.bold,
+      bold: finalBold,
       italic: fi.italic,
       underline,
       strikethrough,
       align,
       letterSpacing,
       lineHeightMult,
-      fontSize: run.fontSize,
+      fontSize: calibratedFs,
       color: textColor,
       opaqueBg: true,
       bgMode,
       bgColor,
       bgPatchDataUrl: bgPatchInfo ? bgPatchInfo.dataUrl : null,
       origCover: finalCover,
+      coverClamp,
       detectedFontName: fi.detectedFontName,
       mappedFontLabel: famLabel,
       rawFontName: fi.rawFontName,
       detectedStyle: {
         fontFamily: famId,
-        bold: fi.bold,
+        bold: finalBold,
         italic: fi.italic,
         underline,
         strikethrough,
         align,
         letterSpacing,
         lineHeightMult,
-        fontSize: run.fontSize,
+        fontSize: calibratedFs,
         color: textColor,
         opaqueBg: true,
         bgMode,
@@ -2200,23 +2538,41 @@
       const font = await fontEngine.getMetricsFont(famId, item.bold, item.italic);
       const pad = item.fromDetectedRun ? 0 : 2;
       const isRotatedText = Boolean(item.textAngle && item.textAngle !== 0);
-      const wrapSpan = isRotatedText ? Math.max(item.advW || 100, item.w, item.h) : Math.max(20, item.w - pad * 2);
-      const innerW = wrapSpan;
-      const lines = wrapTextLines(item.text, innerW, item.fontSize, font);
+      const ls = item.letterSpacing || 0;
+      const align = isRotatedText ? 'left' : (item.align || 'left');
+      const innerW = isRotatedText ? Math.max(item.advW || 100, item.w, item.h) : Math.max(20, item.w - pad * 2);
+      const wrapSpan = isRotatedText
+        ? innerW
+        : (align === 'left' ? Math.max(innerW, (item.columnMaxW || item.w) - pad * 2) : innerW);
+      const lines = wrapTextLines(item.text, wrapSpan, item.fontSize, font);
       const asc = font.heightAtSize(item.fontSize, { descender: false });
       const lineMult = item.lineHeightMult || 1.25;
       const lineH = item.fontSize * lineMult;
-      const neededH = isRotatedText ? item.h : Math.max(item.h, pad * 2 + lines.length * lineH);
+      const singleLineH = pad * 2 + Math.max(item.fontSize * 1.1, asc * 1.18);
+      const neededH = isRotatedText
+        ? item.h
+        : (lines.length <= 1 && item.fromDetectedRun
+            ? Math.max(Math.min(item.h, item.fontSize * 1.35), singleLineH)
+            : Math.max(item.h, pad * 2 + lines.length * lineH));
       item.h = neededH;
 
-      const ls = item.letterSpacing || 0;
-      const align = isRotatedText ? 'left' : (item.align || 'left');
-      const lineCoords = lines.map((line) => {
-        const lineW = measureTrackedTextWidth(line, item.fontSize, font, ls);
+      let curInnerW = innerW;
+      const measuredWidths = lines.map((line) => measureTrackedTextWidth(line, item.fontSize, font, ls));
+      if (!isRotatedText && align === 'left') {
+        const widest = measuredWidths.reduce((m, w) => Math.max(m, w), 0);
+        const capW = Math.max(item.w, item.columnMaxW || widest + pad * 2 + 6);
+        if (widest + pad * 2 + 4 > item.w) {
+          item.w = Math.min(capW, widest + pad * 2 + 6);
+          curInnerW = Math.max(20, item.w - pad * 2);
+        }
+      }
+
+      const lineCoords = lines.map((line, i) => {
+        const lineW = measuredWidths[i];
         let lineX = isRotatedText ? 0 : item.x + pad;
         if (!isRotatedText) {
-          if (align === 'center') lineX = item.x + pad + Math.max(0, (innerW - lineW) / 2);
-          else if (align === 'right') lineX = item.x + pad + Math.max(0, innerW - lineW);
+          if (align === 'center') lineX = item.x + pad + Math.max(0, (curInnerW - lineW) / 2);
+          else if (align === 'right') lineX = item.x + pad + Math.max(0, curInnerW - lineW);
         }
         return { line, lineX, lineW };
       });
@@ -2402,42 +2758,137 @@
     els.interactionLayer.appendChild(box);
   }
 
+  function measureCssFontBaselinePx(famId, bold, italic, pxSize, lineHeightNum) {
+    const stack = fontEngine.getCanvasFontStack(famId);
+    const canvas = measureCssFontBaselinePx._c || (measureCssFontBaselinePx._c = document.createElement('canvas'));
+    const ctx = canvas.getContext('2d');
+    ctx.font = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${pxSize}px ${stack}`;
+    const m = ctx.measureText('ÁÉÍÓÚMpgy');
+    const cssAscPx =
+      Number.isFinite(m.fontBoundingBoxAscent) && m.fontBoundingBoxAscent > 0
+        ? m.fontBoundingBoxAscent
+        : Number.isFinite(m.actualBoundingBoxAscent) && m.actualBoundingBoxAscent > 0
+          ? m.actualBoundingBoxAscent
+          : pxSize * 0.85;
+    const cssDescPx =
+      Number.isFinite(m.fontBoundingBoxDescent) && m.fontBoundingBoxDescent >= 0 ? m.fontBoundingBoxDescent : pxSize * 0.2;
+    const halfLeadingPx = (pxSize * lineHeightNum - (cssAscPx + cssDescPx)) / 2;
+    return {
+      ctx,
+      stack,
+      baselineFromTopPx: halfLeadingPx + cssAscPx,
+      cssAscPx,
+      cssDescPx,
+    };
+  }
+
+  function syncInlineTextareaBox(ta, item, cached, metricsFont) {
+    if (!ta || !item || !cached) return;
+    const famId = fontEngine.resolveFamilyId(item.fontFamily);
+    const scale = cached.scale;
+    const pxSize = item.fontSize * scale;
+    const pad = item.fromDetectedRun ? 0 : 2;
+    const isRotatedText = Boolean(item.textAngle && item.textAngle !== 0);
+    const align = isRotatedText ? 'left' : (item.align || 'left');
+    const lsPx = (item.letterSpacing || 0) * scale;
+    const val = ta.value || '';
+
+    const probe = measureCssFontBaselinePx(famId, item.bold, item.italic, pxSize, 1.08);
+    let rawMaxLinePx = 0;
+    for (const line of val.split('\n')) {
+      const w = probe.ctx.measureText(line).width + Math.max(0, line.length - 1) * lsPx;
+      if (w > rawMaxLinePx) rawMaxLinePx = w;
+    }
+
+    const maxColW = isRotatedText ? Math.max(item.advW || 100, item.w, item.h) : Math.max(item.w, item.columnMaxW || item.w);
+    const maxAvailPx = Math.max(24, (maxColW - pad * 2) * scale);
+
+    let taWidthPx;
+    let leftPx;
+    let wraps;
+
+    if (!isRotatedText && align === 'left') {
+      const wantW = Math.ceil(rawMaxLinePx + Math.max(6, pxSize * 0.55));
+      taWidthPx = Math.max(24, Math.min(maxAvailPx, wantW));
+      leftPx = (item.x + pad) * scale;
+      wraps = val.includes('\n') || rawMaxLinePx > maxAvailPx - 2;
+    } else if (!isRotatedText && (align === 'center' || align === 'right')) {
+      const baseBoxPx = Math.max(28, item.w * scale);
+      const growCapPx = Math.max(baseBoxPx, (item.columnMaxW || item.w) * scale);
+      taWidthPx = Math.max(baseBoxPx, Math.min(growCapPx, Math.ceil(rawMaxLinePx + 8)));
+      leftPx = align === 'right' ? (item.x + item.w) * scale - taWidthPx : item.x * scale;
+      wraps = val.includes('\n') || rawMaxLinePx > taWidthPx - 2;
+    } else {
+      taWidthPx = Math.max(36, Math.ceil(Math.max(item.w * scale, rawMaxLinePx + 8)));
+      leftPx = item.x * scale;
+      wraps = val.includes('\n');
+    }
+
+    const editLh = wraps ? Math.min(1.4, Math.max(1.06, item.lineHeightMult || 1.12)) : 1.08;
+    const cssMetrics = measureCssFontBaselinePx(famId, item.bold, item.italic, pxSize, editLh);
+    const asc = metricsFont ? metricsFont.heightAtSize(item.fontSize, { descender: false }) : (item.metricsAsc || item.fontSize * 0.9);
+    const baselineVisY = isRotatedText ? (item.origAnchorY ?? item.y) : item.y + pad + asc;
+    const topPx = isRotatedText ? item.y * scale : (baselineVisY * scale - cssMetrics.baselineFromTopPx);
+
+    ta.style.lineHeight = String(editLh);
+    ta.style.left = `${leftPx.toFixed(2)}px`;
+    ta.style.top = `${Math.max(0, topPx).toFixed(2)}px`;
+    ta.style.width = `${taWidthPx}px`;
+
+    const singleLinePx = Math.max(8, Math.ceil(pxSize * editLh));
+    if (!wraps) {
+      ta.style.height = `${singleLinePx}px`;
+    } else {
+      ta.style.height = '1px';
+      const wrapLinesCount = metricsFont
+        ? wrapTextLines(val, taWidthPx / scale, item.fontSize, metricsFont).length
+        : Math.max(1, val.split('\n').length);
+      const hPx = Math.max(singleLinePx, wrapLinesCount * pxSize * editLh, ta.scrollHeight);
+      ta.style.height = `${Math.ceil(hPx)}px`;
+    }
+  }
+
   async function startInlineTextEdit(item) {
     const cached = editorState.cachedPageRender;
     if (!item || !cached) return;
+    if (editorState.editingTextId && editorState.editingTextId !== item.id) {
+      commitInlineTextIfAny();
+    }
+
     const famId = fontEngine.resolveFamilyId(item.fontFamily);
     await fontEngine.ensureCanvasFont(famId, item.bold, item.italic);
+    const metricsFont = await fontEngine.getMetricsFont(famId, item.bold, item.italic);
 
     editorState.editingTextId = item.id;
     editorState.selectedItemId = item.id;
+    editorState.activeInlineMeta = { itemId: item.id, item, metricsFont };
 
     const ta = els.inlineTextarea;
     const scale = cached.scale;
     const stack = fontEngine.getCanvasFontStack(famId);
-    const bg = item.opaqueBg ? item.bgColor || '#FFFFFF' : 'rgba(255, 255, 255, 0.94)';
+    const bg = item.opaqueBg ? item.bgColor || '#FFFFFF' : '#FFFFFF';
     const darkBg = item.opaqueBg && isDarkHex(bg);
     const deco = [];
     if (item.underline) deco.push('underline');
     if (item.strikethrough) deco.push('line-through');
 
     ta.value = item.text;
-    ta.style.left = `${item.x * scale}px`;
-    ta.style.top = `${item.y * scale}px`;
-    ta.style.width = `${Math.max(80, item.w * scale)}px`;
-    ta.style.minHeight = `${Math.max(24, item.h * scale)}px`;
-    ta.style.padding = item.fromDetectedRun ? '0px 2px' : '2px 3px';
+    ta.style.padding = '0';
+    ta.style.minHeight = '0px';
+    ta.style.overflow = 'hidden';
     ta.style.fontFamily = stack;
     ta.style.fontSize = `${item.fontSize * scale}px`;
-    ta.style.lineHeight = String(item.lineHeightMult || 1.25);
     ta.style.fontWeight = item.bold ? '700' : '400';
     ta.style.fontStyle = item.italic ? 'italic' : 'normal';
     ta.style.textAlign = item.align || 'left';
     ta.style.textDecoration = deco.length ? deco.join(' ') : 'none';
     ta.style.letterSpacing = item.letterSpacing ? `${(item.letterSpacing * scale).toFixed(2)}px` : 'normal';
     ta.style.color = item.color || '#1C1C1E';
-    ta.style.background = bg;
-    ta.style.borderColor = darkBg ? '#FFFFFF' : '#1C1C1E';
+    ta.style.background = 'transparent';
+    ta.style.outlineColor = darkBg ? 'rgba(255, 255, 255, 0.78)' : 'rgba(37, 99, 235, 0.72)';
     ta.hidden = false;
+
+    syncInlineTextareaBox(ta, item, cached, metricsFont);
 
     renderOverlayCanvas();
     renderInteractionHandles();
@@ -2450,8 +2901,10 @@
     if (!editorState.editingTextId) return;
     const page = getActivePage();
     const item = page?.items.find((x) => x.id === editorState.editingTextId);
+    const meta = editorState.activeInlineMeta;
     const val = els.inlineTextarea.value;
     editorState.editingTextId = null;
+    editorState.activeInlineMeta = null;
     els.inlineTextarea.hidden = true;
 
     if (item && page) {
@@ -2460,6 +2913,32 @@
         editorState.selectedItemId = null;
       } else {
         item.text = val;
+        if (meta && meta.itemId === item.id && meta.metricsFont && !(item.textAngle && item.textAngle !== 0)) {
+          const mf = meta.metricsFont;
+          const pad = item.fromDetectedRun ? 0 : 2;
+          const align = item.align || 'left';
+          const wrapW = align === 'left'
+            ? Math.max(20, (item.columnMaxW || item.w) - pad * 2)
+            : Math.max(20, item.w - pad * 2);
+          const lines = wrapTextLines(val, wrapW, item.fontSize, mf);
+          const maxLineW = lines.reduce(
+            (m, l) => Math.max(m, measureTrackedTextWidth(l, item.fontSize, mf, item.letterSpacing || 0)),
+            0
+          );
+          if (align === 'left') {
+            const capW = Math.max(item.w, item.columnMaxW || maxLineW + pad * 2 + 8);
+            item.w = Math.min(capW, Math.max(24, maxLineW + pad * 2 + 6));
+          } else if (align === 'right') {
+            const rightEdge = item.x + item.w;
+            const newW = Math.min(item.columnMaxW || 9999, Math.max(28, maxLineW + 10));
+            item.w = newW;
+            item.x = Math.max(0, rightEdge - newW);
+          }
+          const asc = mf.heightAtSize(item.fontSize, { descender: false });
+          const singleH = pad * 2 + Math.max(item.fontSize * 1.1, asc * 1.18);
+          const lineMult = item.lineHeightMult || 1.12;
+          item.h = lines.length <= 1 ? singleH : pad * 2 + lines.length * item.fontSize * lineMult;
+        }
       }
       pushHistorySnapshot();
       renderOverlayCanvas();
@@ -2508,18 +2987,32 @@
   }
 
   async function editDetectedRunAtPoint(page, pt) {
-    const existingText = page.items.find(
-      (it) => it.kind === 'text' && pt.x >= it.x && pt.x <= it.x + it.w && pt.y >= it.y && pt.y <= it.y + it.h
-    );
+    const pickClosestVertical = (list, padX, padY) => {
+      const hits = list.filter(
+        (r) => pt.x >= r.x - padX && pt.x <= r.x + r.w + padX && pt.y >= r.y - padY && pt.y <= r.y + r.h + padY
+      );
+      if (!hits.length) return null;
+      hits.sort((a, b) => {
+        const aInY = pt.y >= a.y && pt.y <= a.y + a.h ? 0 : 1;
+        const bInY = pt.y >= b.y && pt.y <= b.y + b.h ? 0 : 1;
+        if (aInY !== bInY) return aInY - bInY;
+        const aInX = pt.x >= a.x && pt.x <= a.x + a.w ? 0 : 1;
+        const bInX = pt.x >= b.x && pt.x <= b.x + b.w ? 0 : 1;
+        if (aInX !== bInX) return aInX - bInX;
+        return Math.abs(pt.y - (a.y + a.h / 2)) - Math.abs(pt.y - (b.y + b.h / 2));
+      });
+      return hits[0];
+    };
+
+    const textItems = page.items.filter((it) => it.kind === 'text');
+    const existingText = pickClosestVertical(textItems, 2, 1.5);
     if (existingText) {
       await startInlineTextEdit(existingText);
       return true;
     }
 
     const runs = await extractPageTextRuns(page);
-    const hitRun = runs.find(
-      (r) => pt.x >= r.x - 2 && pt.x <= r.x + r.w + 4 && pt.y >= r.y - 2 && pt.y <= r.y + r.h + 2
-    );
+    const hitRun = pickClosestVertical(runs, 3, 2);
     if (!hitRun) return false;
 
     const aes = await analyzeRunAesthetics(page, hitRun);
@@ -2564,6 +3057,10 @@
     }
 
     const tool = editorState.activeTool;
+
+    if (tool === 'edit-text' || tool === 'text') {
+      e.preventDefault();
+    }
 
     if (tool === 'select') {
       const hit = hitTestPageItem(page, pt);
@@ -4174,14 +4671,22 @@
       const pad = item.fromDetectedRun ? 0 : 2;
       const tAngle = item.textAngle || 0;
       const isRotatedText = tAngle !== 0;
+      const ls = item.letterSpacing || 0;
+      const align = isRotatedText ? 'left' : (item.align || 'left');
       const innerW = isRotatedText ? Math.max(item.advW || 100, item.w, item.h) : Math.max(20, item.w - pad * 2);
-      const lines = wrapTextLines(item.text, innerW, item.fontSize, font);
+      const wrapSpan = isRotatedText
+        ? innerW
+        : (align === 'left' ? Math.max(innerW, (item.columnMaxW || item.w) - pad * 2) : innerW);
+      const lines = wrapTextLines(item.text, wrapSpan, item.fontSize, font);
       const asc = font.heightAtSize(item.fontSize, { descender: false });
       const lineMult = item.lineHeightMult || 1.25;
       const lineH = item.fontSize * lineMult;
-      const boxH = isRotatedText ? item.h : Math.max(item.h, pad * 2 + lines.length * lineH);
-      const ls = item.letterSpacing || 0;
-      const align = isRotatedText ? 'left' : (item.align || 'left');
+      const singleLineH = pad * 2 + Math.max(item.fontSize * 1.1, asc * 1.18);
+      const boxH = isRotatedText
+        ? item.h
+        : (lines.length <= 1 && item.fromDetectedRun
+            ? Math.max(Math.min(item.h, item.fontSize * 1.35), singleLineH)
+            : Math.max(item.h, pad * 2 + lines.length * lineH));
       const itemOpacity = item.opacity ?? 1;
 
       const lineCoords = lines.map((line) => {
@@ -4248,25 +4753,43 @@
         const visOriginX = isRotatedText ? axBase - sinR * (idx * lineH) : lineX;
         const visOriginY = isRotatedText ? ayBase + cosR * (idx * lineH) : item.y + pad + asc + idx * lineH;
 
-        if (Math.abs(ls) >= 0.04) {
+        const pt = shared.visualToPdfPoint(visOriginX, visualH - visOriginY, pageBox, totalRot);
+        if (Math.abs(ls) >= 0.04 && window.PDFLib.PDFOperator?.of) {
+          pdfPage.pushOperators(
+            window.PDFLib.PDFOperator.of('q'),
+            window.PDFLib.PDFOperator.of(`${ls.toFixed(3)} Tc`)
+          );
+          pdfPage.drawText(line, {
+            x: pt.x,
+            y: pt.y,
+            size: item.fontSize,
+            font,
+            color: txtColor,
+            opacity: itemOpacity,
+            rotate: degrees((pt.rotateDeg - tAngle + 360) % 360),
+          });
+          pdfPage.pushOperators(
+            window.PDFLib.PDFOperator.of('0 Tc'),
+            window.PDFLib.PDFOperator.of('Q')
+          );
+        } else if (Math.abs(ls) >= 0.04) {
           let adv = 0;
           for (const ch of line) {
             const cxVis = visOriginX + cosR * adv;
             const cyVis = visOriginY + sinR * adv;
-            const pt = shared.visualToPdfPoint(cxVis, visualH - cyVis, pageBox, totalRot);
+            const chPt = shared.visualToPdfPoint(cxVis, visualH - cyVis, pageBox, totalRot);
             pdfPage.drawText(ch, {
-              x: pt.x,
-              y: pt.y,
+              x: chPt.x,
+              y: chPt.y,
               size: item.fontSize,
               font,
               color: txtColor,
               opacity: itemOpacity,
-              rotate: degrees((pt.rotateDeg - tAngle + 360) % 360),
+              rotate: degrees((chPt.rotateDeg - tAngle + 360) % 360),
             });
             adv += font.widthOfTextAtSize(ch, item.fontSize) + ls;
           }
         } else {
-          const pt = shared.visualToPdfPoint(visOriginX, visualH - visOriginY, pageBox, totalRot);
           pdfPage.drawText(line, {
             x: pt.x,
             y: pt.y,
@@ -4468,6 +4991,11 @@
       renderActivePdfPage();
     });
 
+    els.interactionLayer.addEventListener('mousedown', (e) => {
+      if (editorState.activeTool === 'edit-text' || editorState.activeTool === 'text') {
+        e.preventDefault();
+      }
+    });
     els.interactionLayer.addEventListener('pointerdown', onInteractionPointerDown);
     els.interactionLayer.addEventListener('pointermove', onInteractionPointerMove);
     els.interactionLayer.addEventListener('pointerup', onInteractionPointerUp);
@@ -4486,6 +5014,12 @@
       }
     });
 
+    els.inlineTextarea.addEventListener('input', () => {
+      const meta = editorState.activeInlineMeta;
+      if (meta && editorState.editingTextId === meta.itemId && editorState.cachedPageRender) {
+        syncInlineTextareaBox(els.inlineTextarea, meta.item, editorState.cachedPageRender, meta.metricsFont);
+      }
+    });
     els.inlineTextarea.addEventListener('blur', commitInlineTextIfAny);
     els.inlineTextarea.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') commitInlineTextIfAny();
