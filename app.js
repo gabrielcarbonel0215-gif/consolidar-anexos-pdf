@@ -34,6 +34,8 @@
     metricsFontPromise: null,
     dragSourceId: null,
     isConsolidating: false,
+    copyIndexTimer: null,
+    zoomRenderTimer: null,
   };
 
   // Referencias DOM
@@ -939,6 +941,7 @@
       els.nextPageBtn.disabled = true;
       els.zoomOutBtn.disabled = true;
       els.zoomFitBtn.disabled = true;
+      els.zoomFitBtn.textContent = 'Ajustar';
       els.zoomInBtn.disabled = true;
       return;
     }
@@ -973,6 +976,16 @@
     els.zoomOutBtn.disabled = false;
     els.zoomFitBtn.disabled = false;
     els.zoomInBtn.disabled = false;
+    syncAnexosZoomLabel();
+  }
+
+  function syncAnexosZoomLabel() {
+    if (!getActiveItem()) {
+      els.zoomFitBtn.textContent = 'Ajustar';
+      return;
+    }
+    const pct = Math.round((state.zoomScale || 1) * 100);
+    els.zoomFitBtn.textContent = state.zoomMode === 'fit' ? `Ajustar (${pct}%)` : `${pct}%`;
   }
 
   async function renderPreview() {
@@ -1008,6 +1021,7 @@
       cssScale = Math.min(availW / visualW, availH / visualH, 2.0);
       state.zoomScale = cssScale;
     }
+    syncAnexosZoomLabel();
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const renderKey = `${activeItem.id}|${pageNum}|${cssScale.toFixed(4)}|${dpr}`;
@@ -1168,10 +1182,11 @@
       document.body.removeChild(ta);
     }
 
-    const prevText = els.copyIndexBtn.textContent;
+    window.clearTimeout(state.copyIndexTimer);
     els.copyIndexBtn.textContent = 'Índice copiado';
-    window.setTimeout(() => {
-      els.copyIndexBtn.textContent = prevText;
+    state.copyIndexTimer = window.setTimeout(() => {
+      state.copyIndexTimer = null;
+      els.copyIndexBtn.textContent = 'Copiar índice';
     }, 1800);
   }
 
@@ -1208,11 +1223,11 @@
     els.downloadBtn.textContent = 'Generando PDF...';
 
     try {
+      await new Promise((r) => window.requestAnimationFrame(r));
       const pdfBytes = await buildConsolidatedPdfBytes();
-      let filename = (els.outputFilenameInput.value || '').trim() || 'Anexos_Consolidado.pdf';
-      if (!filename.toLowerCase().endsWith('.pdf')) {
-        filename += '.pdf';
-      }
+      const raw = (els.outputFilenameInput.value || '').trim() || 'Anexos_Consolidado.pdf';
+      const stem = raw.replace(/\.pdf$/i, '').trim() || 'Anexos_Consolidado';
+      const filename = `${stem}.pdf`;
 
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
@@ -1345,23 +1360,57 @@
       els.mergeBackBtn.addEventListener('click', () => showScreen('home', true));
     }
     if (els.editorBackBtn) {
-      els.editorBackBtn.addEventListener('click', () => showScreen('home', true));
+      els.editorBackBtn.addEventListener('click', () => {
+        if (window.__EditorPdfApp && !window.__EditorPdfApp.confirmLeaveIfDirty()) return;
+        showScreen('home', true);
+      });
     }
 
     window.addEventListener('popstate', () => {
-      showScreen(getScreenFromHash(), false);
+      const nextScreen = getScreenFromHash();
+      const editorVisible = els.editorWorkspace && !els.editorWorkspace.hidden;
+      if (editorVisible && nextScreen !== 'editor' && window.__EditorPdfApp && !window.__EditorPdfApp.confirmLeaveIfDirty()) {
+        if (window.history && typeof window.history.pushState === 'function') {
+          window.history.pushState({ screen: 'editor' }, '', '#editar');
+        }
+        return;
+      }
+      showScreen(nextScreen, false);
     });
+
+    const polaroids = [els.openAnexosBtn, els.openUnirBtn, els.openEditorBtn].filter(Boolean);
+    const clearPolaroidDrag = () => polaroids.forEach((p) => p.classList.remove('is-dragover'));
 
     els.launcherScreen.addEventListener('dragover', (e) => {
       if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
       e.preventDefault();
+      clearPolaroidDrag();
+      const card = e.target.closest('.polaroid-card');
+      if (card) card.classList.add('is-dragover');
+    });
+
+    els.launcherScreen.addEventListener('dragleave', (e) => {
+      if (e.relatedTarget && els.launcherScreen.contains(e.relatedTarget)) return;
+      clearPolaroidDrag();
     });
 
     els.launcherScreen.addEventListener('drop', (e) => {
+      clearPolaroidDrag();
       if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
       e.preventDefault();
+      const files = e.dataTransfer.files;
+      if (e.target.closest('#open-unir-btn')) {
+        showScreen('unir', true);
+        window.__MergePdfApp?.handleMergeFiles?.(files);
+        return;
+      }
+      if (e.target.closest('#open-editor-btn')) {
+        showScreen('editor', true);
+        window.__EditorPdfApp?.importFiles?.(files);
+        return;
+      }
       showScreen('anexos', true);
-      handleFiles(e.dataTransfer.files);
+      handleFiles(files);
     });
 
     els.fileInput.addEventListener('change', (e) => {
@@ -1497,6 +1546,33 @@
       state.cachedPageRender = null;
       renderPreview();
     });
+
+    els.previewCanvasArea.addEventListener(
+      'wheel',
+      (e) => {
+        if (!(e.ctrlKey || e.metaKey) || !getActiveItem()) return;
+        e.preventDefault();
+        const delta = Math.max(-180, Math.min(180, e.deltaY));
+        const factor = Math.exp(-delta * 0.0026);
+        const nextScale = Math.max(0.25, Math.min(3.0, Number((state.zoomScale * factor).toFixed(4))));
+        state.zoomMode = 'manual';
+        state.zoomScale = nextScale;
+        syncAnexosZoomLabel();
+        if (state.cachedPageRender) {
+          const wCss = state.cachedPageRender.visualW * nextScale;
+          const hCss = state.cachedPageRender.visualH * nextScale;
+          els.previewCanvas.style.width = `${wCss}px`;
+          els.previewCanvas.style.height = `${hCss}px`;
+        }
+        window.clearTimeout(state.zoomRenderTimer);
+        state.zoomRenderTimer = window.setTimeout(() => {
+          state.zoomRenderTimer = null;
+          state.cachedPageRender = null;
+          renderPreview();
+        }, 95);
+      },
+      { passive: false }
+    );
 
     els.copyIndexBtn.addEventListener('click', copyIndexToClipboard);
     els.downloadBtn.addEventListener('click', downloadConsolidatedPdf);
