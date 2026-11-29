@@ -11,7 +11,7 @@ Todo el procesamiento ocurre 100 % en el navegador del usuario mediante `pdf-lib
 - **Rotulado automático en la primera página**:
   - Asigna `Anexo 1.A`, `Anexo 1.B`, etc. únicamente en la primera página de cada documento adjuntado.
   - Prefijo base editable, secuencia alfabética (`A, B, C...`) o numérica (`1, 2, 3...`) y edición manual por archivo para sobrescribir un rótulo puntual.
-  - Ubicación configurable (cuatro esquinas; por defecto esquina superior derecha), márgenes X/Y en puntos (`pt`), tamaño de tipografía, color y fondo blanco opaco con borde fino de `1px`.
+  - Selección rápida de esquina (cuatro esquinas; por defecto superior derecha), ajuste de margen mediante botones direccionales (`Arriba`, `Abajo`, `Izquierda`, `Derecha`), tamaño de tipografía con controles paso a paso, color y fondo blanco con borde fino.
 - **Vista previa en tiempo real**: Renderizado en `<canvas>` de la primera página del anexo activo (con navegación entre anexos y páginas) coincidiendo en escala, rotación interna (`/Rotate`) y coordenadas con la exportación de `pdf-lib`.
 - **Índice y consolidación**: Tabla en tiempo real con rótulo, nombre de archivo y rango exacto (`Págs. 1 - 3`, `Pág. 4`, etc.), botón para copiar el índice en texto plano y descarga del PDF consolidado con nombre editable (`Anexos_Consolidado.pdf`).
 

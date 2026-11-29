@@ -10,6 +10,8 @@
 
   const A4_WIDTH_PT = 595.28;
   const A4_HEIGHT_PT = 841.89;
+  const DEFAULT_MARGIN_PT = 28;
+  const MARGIN_STEP_PT = 6;
 
   const state = {
     items: [], // { id, name, pageCount, pdfBytes, pdfJsDoc, customLabel, firstPageMeta }
@@ -21,14 +23,14 @@
       prefix: 'Anexo 1.',
       sequence: 'alpha', // 'alpha' | 'numeric'
       zone: 'top-right', // 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left'
-      marginX: 28,
-      marginY: 28,
+      marginX: DEFAULT_MARGIN_PT,
+      marginY: DEFAULT_MARGIN_PT,
       fontSize: 11,
-      color: '#111827',
+      color: '#1C1C1E',
       bgEnabled: true,
     },
     renderSeq: 0,
-    cachedPageRender: null, // { key, canvas, widthCss, heightCss, visualW, visualH, scale }
+    cachedPageRender: null,
     metricsFontPromise: null,
     dragSourceId: null,
     isConsolidating: false,
@@ -49,11 +51,14 @@
     activePageDims: document.getElementById('active-page-dims'),
 
     prefixInput: document.getElementById('prefix-input'),
-    sequenceSelect: document.getElementById('sequence-select'),
-    zoneSelect: document.getElementById('zone-select'),
-    marginXInput: document.getElementById('margin-x-input'),
-    marginYInput: document.getElementById('margin-y-input'),
-    fontSizeInput: document.getElementById('font-size-input'),
+    seqButtons: Array.from(document.querySelectorAll('.seg-btn[data-seq]')),
+    cornerButtons: Array.from(document.querySelectorAll('.corner-btn[data-zone]')),
+    dpadButtons: Array.from(document.querySelectorAll('.dpad-btn[data-dir]')),
+    marginReadout: document.getElementById('margin-readout'),
+    resetMarginBtn: document.getElementById('reset-margin-btn'),
+    fontMinusBtn: document.getElementById('font-minus-btn'),
+    fontPlusBtn: document.getElementById('font-plus-btn'),
+    fontSizeReadout: document.getElementById('font-size-readout'),
     colorInput: document.getElementById('color-input'),
     colorSwatch: document.getElementById('color-swatch'),
     bgEnabledInput: document.getElementById('bg-enabled-input'),
@@ -156,9 +161,9 @@
   }
 
   function hexToRgbTuple(hex) {
-    const clean = String(hex || '#111827').replace('#', '');
+    const clean = String(hex || '#1C1C1E').replace('#', '');
     if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
-      return [17 / 255, 24 / 255, 39 / 255];
+      return [28 / 255, 28 / 255, 30 / 255];
     }
     const r = parseInt(clean.slice(0, 2), 16) / 255;
     const g = parseInt(clean.slice(2, 4), 16) / 255;
@@ -255,8 +260,8 @@
   function computeStampLayout(labelText, pageBox, rotationDeg, config, font) {
     const safeText = sanitizeWinAnsiText(labelText, font);
     const fontSize = clampNumber(config.fontSize, 6, 36, 11);
-    const marginX = clampNumber(config.marginX, 0, 300, 28);
-    const marginY = clampNumber(config.marginY, 0, 300, 28);
+    const marginX = clampNumber(config.marginX, 0, 450, DEFAULT_MARGIN_PT);
+    const marginY = clampNumber(config.marginY, 0, 450, DEFAULT_MARGIN_PT);
 
     const rot = normalizeRotation(rotationDeg);
     const isQuarterTurn = rot === 90 || rot === 270;
@@ -651,15 +656,17 @@
   function createIconSvg(paths) {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('class', 'icon-16');
-    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('class', 'icon-14');
+    svg.setAttribute('viewBox', '0 0 14 14');
     svg.setAttribute('fill', 'none');
     svg.setAttribute('aria-hidden', 'true');
     for (const d of paths) {
       const p = document.createElementNS(ns, 'path');
       p.setAttribute('d', d);
       p.setAttribute('stroke', 'currentColor');
-      p.setAttribute('stroke-width', '1.4');
+      p.setAttribute('stroke-width', '1.5');
+      p.setAttribute('stroke-linecap', 'round');
+      p.setAttribute('stroke-linejoin', 'round');
       svg.appendChild(p);
     }
     return svg;
@@ -815,7 +822,7 @@
       upBtn.title = 'Subir';
       upBtn.setAttribute('aria-label', `Subir ${item.name}`);
       upBtn.disabled = index === 0;
-      upBtn.appendChild(createIconSvg(['M8 12.5V3.5M8 3.5L4.5 7M8 3.5L11.5 7']));
+      upBtn.appendChild(createIconSvg(['M7 11V3M7 3L3.75 6.25M7 3L10.25 6.25']));
       upBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         moveAnnex(index, -1);
@@ -827,7 +834,7 @@
       downBtn.title = 'Bajar';
       downBtn.setAttribute('aria-label', `Bajar ${item.name}`);
       downBtn.disabled = index === total - 1;
-      downBtn.appendChild(createIconSvg(['M8 3.5V12.5M8 12.5L4.5 9M8 12.5L11.5 9']));
+      downBtn.appendChild(createIconSvg(['M7 3V11M7 11L3.75 7.75M7 11L10.25 7.75']));
       downBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         moveAnnex(index, 1);
@@ -838,7 +845,7 @@
       delBtn.className = 'icon-btn is-danger';
       delBtn.title = 'Eliminar';
       delBtn.setAttribute('aria-label', `Eliminar ${item.name}`);
-      delBtn.appendChild(createIconSvg(['M4 4L12 12M12 4L4 12']));
+      delBtn.appendChild(createIconSvg(['M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5']));
       delBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         removeAnnex(item.id);
@@ -1064,10 +1071,64 @@
     }
   }
 
+  function syncSettingsUI() {
+    els.seqButtons.forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.seq === state.config.sequence);
+    });
+    els.cornerButtons.forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.zone === state.config.zone);
+    });
+
+    const mx = Math.round(state.config.marginX);
+    const my = Math.round(state.config.marginY);
+    els.marginReadout.textContent = `${mx} · ${my}`;
+    els.resetMarginBtn.hidden = mx === DEFAULT_MARGIN_PT && my === DEFAULT_MARGIN_PT;
+
+    els.fontSizeReadout.textContent = `${state.config.fontSize} pt`;
+    els.fontMinusBtn.disabled = state.config.fontSize <= 6;
+    els.fontPlusBtn.disabled = state.config.fontSize >= 36;
+
+    els.colorSwatch.style.backgroundColor = state.config.color;
+  }
+
+  function getActiveMaxMargins() {
+    const activeItem = getActiveItem();
+    if (!activeItem) return { maxX: 400, maxY: 400 };
+    const { box, rotation } = activeItem.firstPageMeta;
+    const rot = normalizeRotation(rotation);
+    const visW = rot === 90 || rot === 270 ? box.height : box.width;
+    const visH = rot === 90 || rot === 270 ? box.width : box.height;
+    return {
+      maxX: Math.max(0, Math.floor(visW - 40)),
+      maxY: Math.max(0, Math.floor(visH - 20)),
+    };
+  }
+
+  function nudgeMargin(dir, step = MARGIN_STEP_PT) {
+    const isRight = state.config.zone.endsWith('right');
+    const isTop = state.config.zone.startsWith('top');
+    const { maxX, maxY } = getActiveMaxMargins();
+
+    let nextX = state.config.marginX;
+    let nextY = state.config.marginY;
+
+    if (dir === 'up') nextY += isTop ? -step : step;
+    if (dir === 'down') nextY += isTop ? step : -step;
+    if (dir === 'left') nextX += isRight ? step : -step;
+    if (dir === 'right') nextX += isRight ? -step : step;
+
+    state.config.marginX = clampNumber(nextX, 0, maxX, DEFAULT_MARGIN_PT);
+    state.config.marginY = clampNumber(nextY, 0, maxY, DEFAULT_MARGIN_PT);
+
+    syncSettingsUI();
+    redrawPreviewStampOnly();
+  }
+
   function renderAll() {
     renderAnnexList();
     renderIndexTable();
     updateToolbarInfo();
+    syncSettingsUI();
     renderPreview();
   }
 
@@ -1160,18 +1221,6 @@
     }
   }
 
-  function syncSettingsFromInputs() {
-    state.config.prefix = els.prefixInput.value;
-    state.config.sequence = els.sequenceSelect.value;
-    state.config.zone = els.zoneSelect.value;
-    state.config.marginX = clampNumber(els.marginXInput.value, 0, 300, 28);
-    state.config.marginY = clampNumber(els.marginYInput.value, 0, 300, 28);
-    state.config.fontSize = clampNumber(els.fontSizeInput.value, 6, 36, 11);
-    state.config.color = els.colorInput.value || '#111827';
-    state.config.bgEnabled = els.bgEnabledInput.checked;
-    els.colorSwatch.style.backgroundColor = state.config.color;
-  }
-
   function setupFileDrop(element) {
     element.addEventListener('dragover', (e) => {
       if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
@@ -1189,6 +1238,40 @@
       e.preventDefault();
       element.classList.remove('is-dragover');
       handleFiles(e.dataTransfer.files);
+    });
+  }
+
+  function bindDpadButton(btn) {
+    const dir = btn.dataset.dir;
+    let holdTimer = null;
+    let repeatTimer = null;
+
+    const clearTimers = () => {
+      if (holdTimer) {
+        window.clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      if (repeatTimer) {
+        window.clearInterval(repeatTimer);
+        repeatTimer = null;
+      }
+    };
+
+    btn.addEventListener('click', (e) => {
+      const step = e.shiftKey ? MARGIN_STEP_PT * 2 : MARGIN_STEP_PT;
+      nudgeMargin(dir, step);
+    });
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      clearTimers();
+      holdTimer = window.setTimeout(() => {
+        repeatTimer = window.setInterval(() => nudgeMargin(dir, MARGIN_STEP_PT), 75);
+      }, 360);
+    });
+
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) => {
+      btn.addEventListener(evt, clearTimers);
     });
   }
 
@@ -1216,24 +1299,64 @@
       }
     });
 
-    const onLabelConfigChange = (refreshAutoInputs) => {
-      syncSettingsFromInputs();
-      if (refreshAutoInputs) {
-        renderAnnexList();
-        renderIndexTable();
-      }
+    els.prefixInput.addEventListener('input', () => {
+      state.config.prefix = els.prefixInput.value;
+      renderAnnexList();
+      renderIndexTable();
       updateToolbarInfo();
       redrawPreviewStampOnly();
-    };
+    });
 
-    els.prefixInput.addEventListener('input', () => onLabelConfigChange(true));
-    els.sequenceSelect.addEventListener('change', () => onLabelConfigChange(true));
-    els.zoneSelect.addEventListener('change', () => onLabelConfigChange(false));
-    els.marginXInput.addEventListener('input', () => onLabelConfigChange(false));
-    els.marginYInput.addEventListener('input', () => onLabelConfigChange(false));
-    els.fontSizeInput.addEventListener('input', () => onLabelConfigChange(false));
-    els.colorInput.addEventListener('input', () => onLabelConfigChange(false));
-    els.bgEnabledInput.addEventListener('change', () => onLabelConfigChange(false));
+    els.seqButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.config.sequence = btn.dataset.seq;
+        syncSettingsUI();
+        renderAnnexList();
+        renderIndexTable();
+        updateToolbarInfo();
+        redrawPreviewStampOnly();
+      });
+    });
+
+    els.cornerButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.config.zone = btn.dataset.zone;
+        syncSettingsUI();
+        redrawPreviewStampOnly();
+      });
+    });
+
+    els.dpadButtons.forEach(bindDpadButton);
+
+    els.resetMarginBtn.addEventListener('click', () => {
+      state.config.marginX = DEFAULT_MARGIN_PT;
+      state.config.marginY = DEFAULT_MARGIN_PT;
+      syncSettingsUI();
+      redrawPreviewStampOnly();
+    });
+
+    els.fontMinusBtn.addEventListener('click', () => {
+      state.config.fontSize = clampNumber(state.config.fontSize - 1, 6, 36, 11);
+      syncSettingsUI();
+      redrawPreviewStampOnly();
+    });
+
+    els.fontPlusBtn.addEventListener('click', () => {
+      state.config.fontSize = clampNumber(state.config.fontSize + 1, 6, 36, 11);
+      syncSettingsUI();
+      redrawPreviewStampOnly();
+    });
+
+    els.colorInput.addEventListener('input', () => {
+      state.config.color = els.colorInput.value || '#1C1C1E';
+      syncSettingsUI();
+      redrawPreviewStampOnly();
+    });
+
+    els.bgEnabledInput.addEventListener('change', () => {
+      state.config.bgEnabled = els.bgEnabledInput.checked;
+      redrawPreviewStampOnly();
+    });
 
     els.prevAnnexBtn.addEventListener('click', () => {
       const idx = getActiveIndex();
@@ -1301,7 +1424,7 @@
     });
   }
 
-  // Exponer utilidades matemáticas de forma limpia para pruebas unitarias/verificación
+  // Exponer utilidades para pruebas automatizadas
   window.__AnexoPdfApp = {
     computeStampLayout,
     visualToPdfPoint,
@@ -1309,10 +1432,14 @@
     normalizeRotation,
     buildConsolidatedPdfBytes,
     computeIndexRows,
+    nudgeMargin,
     getState: () => state,
   };
 
-  syncSettingsFromInputs();
+  state.config.prefix = els.prefixInput.value;
+  state.config.color = els.colorInput.value || '#1C1C1E';
+  state.config.bgEnabled = els.bgEnabledInput.checked;
+  syncSettingsUI();
   bindEvents();
   renderAll();
 })();
