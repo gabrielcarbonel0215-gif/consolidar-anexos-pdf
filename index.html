@@ -48,6 +48,34 @@
             </svg>
           </div>
         </button>
+
+        <button type="button" class="polaroid-card" id="open-unir-btn">
+          <div class="polaroid-frame" aria-hidden="true">
+            <div class="polaroid-merge-pair">
+              <div class="polaroid-mini-doc polaroid-mini-left">
+                <span class="p-line p-line-short"></span>
+                <span class="p-line"></span>
+                <span class="p-line p-line-med"></span>
+              </div>
+              <div class="polaroid-merge-plus">+</div>
+              <div class="polaroid-mini-doc polaroid-mini-right">
+                <span class="p-line p-line-short"></span>
+                <span class="p-line"></span>
+                <span class="p-line p-line-med"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="polaroid-caption">
+            <div class="polaroid-caption-text">
+              <span class="polaroid-title">Unir PDF</span>
+              <span class="polaroid-desc">Combinar, rotar y elegir páginas</span>
+            </div>
+            <svg class="icon-16 polaroid-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+        </button>
       </div>
     </div>
   </section>
@@ -405,6 +433,173 @@
     </aside>
   </div>
 
+  <!-- ESPACIO DE TRABAJO 2: UNIR PDF MEJORADO -->
+  <div class="merge-workspace" id="merge-workspace" hidden>
+    <section class="merge-main" aria-label="Archivos para unir">
+      <header class="merge-topbar">
+        <div class="merge-topbar-left">
+          <button type="button" class="back-btn" id="merge-back-btn" title="Volver al inicio">
+            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M8.75 3L4.75 7L8.75 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Inicio</span>
+          </button>
+          <span class="toolbar-sep" aria-hidden="true"></span>
+          <h2 class="merge-title">Unir PDF</h2>
+          <span class="meta-mono" id="merge-top-count">0 archivos</span>
+        </div>
+
+        <div class="merge-topbar-actions">
+          <input
+            id="merge-file-input"
+            type="file"
+            accept=".pdf,application/pdf,.jpg,.jpeg,.png,image/jpeg,image/png"
+            multiple
+            hidden
+          />
+          <button type="button" class="toolbar-btn merge-action-btn" id="merge-add-btn">
+            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M7 2.75V11.25M2.75 7H11.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <span>Agregar</span>
+          </button>
+          <button type="button" class="toolbar-btn merge-action-btn" id="merge-sort-btn" disabled title="Ordenar alfabéticamente">
+            <span id="merge-sort-label">A → Z</span>
+          </button>
+          <button type="button" class="toolbar-btn merge-action-btn" id="merge-reverse-btn" disabled title="Invertir orden actual">
+            <span>Invertir</span>
+          </button>
+          <button type="button" class="text-btn" id="merge-clear-btn" hidden>
+            Vaciar
+          </button>
+        </div>
+      </header>
+
+      <div class="status-banner merge-error-banner" id="merge-error-banner" role="alert" hidden>
+        <span id="merge-error-text"></span>
+        <button type="button" class="icon-btn" id="merge-dismiss-error-btn" aria-label="Cerrar aviso">
+          <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="merge-stage" id="merge-stage">
+        <div class="merge-empty" id="merge-empty">
+          <h3 class="merge-empty-title">Unir archivos PDF</h3>
+          <p class="merge-empty-subtitle">
+            Combina varios PDFs o imágenes en el orden que prefieras, gira páginas, selecciona rangos y descarga al instante sin subir nada a servidores.
+          </p>
+          <button type="button" class="btn-primary merge-empty-cta" id="merge-empty-upload-btn">
+            Seleccionar archivos PDF o imágenes
+          </button>
+          <p class="merge-empty-hint">o arrastra y suelta tus archivos aquí</p>
+        </div>
+
+        <div class="merge-grid" id="merge-grid" hidden aria-label="Documentos en cuadrícula"></div>
+      </div>
+    </section>
+
+    <aside class="merge-sidebar" aria-label="Resumen y opciones de unión">
+      <div class="right-top">
+        <div class="right-header">
+          <h2 class="panel-title">Resumen de unión</h2>
+          <p class="panel-subtitle" id="merge-summary">0 archivos · 0 páginas finales</p>
+        </div>
+
+        <div class="merge-order-wrap">
+          <ul class="merge-summary-list" id="merge-summary-list">
+            <li class="merge-summary-empty">Agrega archivos para previsualizar el orden y total de páginas.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="right-footer">
+        <div class="merge-options-block">
+          <label class="switch-row switch-row-compact" for="merge-a4-input">
+            <span class="switch-text">Uniformar páginas a A4</span>
+            <span class="ios-switch">
+              <input id="merge-a4-input" type="checkbox" />
+              <span class="ios-switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <label class="switch-row switch-row-compact" for="merge-pagenums-input">
+            <span class="switch-text">Numerar páginas al pie</span>
+            <span class="ios-switch">
+              <input id="merge-pagenums-input" type="checkbox" />
+              <span class="ios-switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+        </div>
+
+        <div class="field">
+          <label for="merge-output-filename">Nombre del archivo unido</label>
+          <input
+            id="merge-output-filename"
+            class="input input-mono"
+            type="text"
+            value="Documento_Unido.pdf"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+
+        <button type="button" class="btn-primary" id="merge-download-btn" disabled>
+          Unir PDF
+        </button>
+
+        <p class="footer-note" id="merge-footer-note">
+          Arrastra las tarjetas para reordenar o haz clic en "Páginas" para extraer un rango.
+        </p>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MODAL MULTIPÁGINA PARA INSPECCIONAR, ROTAR Y ELEGIR PÁGINAS -->
+  <div class="modal-backdrop" id="merge-modal" hidden role="dialog" aria-modal="true" aria-labelledby="merge-modal-title">
+    <div class="modal-sheet">
+      <header class="modal-header">
+        <div class="modal-title-group">
+          <h3 class="modal-title" id="merge-modal-title">Documento.pdf</h3>
+          <span class="meta-mono" id="merge-modal-meta">0 páginas</span>
+        </div>
+
+        <div class="modal-header-actions">
+          <button type="button" class="toolbar-btn merge-action-btn" id="merge-modal-rotate-btn" title="Girar todo el documento 90°">
+            Girar 90°
+          </button>
+          <button type="button" class="icon-btn" id="merge-modal-close-btn" aria-label="Cerrar vista previa">
+            <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="modal-range-bar">
+        <label class="modal-range-label" for="merge-modal-range-input">Páginas a incluir:</label>
+        <input
+          id="merge-modal-range-input"
+          class="input input-mono modal-range-input"
+          type="text"
+          placeholder="Todas (ej. 1-3, 5)"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="button" class="toolbar-btn merge-action-btn" id="merge-modal-all-btn">Todas</button>
+      </div>
+
+      <div class="modal-pages-grid" id="merge-modal-pages-grid"></div>
+
+      <footer class="modal-footer">
+        <span class="meta-mono" id="merge-modal-selected-info">0 de 0 seleccionadas</span>
+        <button type="button" class="btn-primary modal-done-btn" id="merge-modal-done-btn">Listo</button>
+      </footer>
+    </div>
+  </div>
+
   <script src="app.js"></script>
+  <script src="merge.js"></script>
 </body>
 </html>

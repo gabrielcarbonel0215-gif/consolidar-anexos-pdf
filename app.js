@@ -40,8 +40,11 @@
   const els = {
     launcherScreen: document.getElementById('launcher-screen'),
     workspace: document.getElementById('workspace'),
+    mergeWorkspace: document.getElementById('merge-workspace'),
     openAnexosBtn: document.getElementById('open-anexos-btn'),
+    openUnirBtn: document.getElementById('open-unir-btn'),
     backToHomeBtn: document.getElementById('back-to-home-btn'),
+    mergeBackBtn: document.getElementById('merge-back-btn'),
 
     dropzone: document.getElementById('dropzone'),
     fileInput: document.getElementById('file-input'),
@@ -1281,22 +1284,29 @@
   }
 
   function showScreen(screenName, updateHistory = true) {
-    const isWorkspace = screenName === 'anexos';
-    els.launcherScreen.hidden = isWorkspace;
-    els.workspace.hidden = !isWorkspace;
+    const isAnexos = screenName === 'anexos';
+    const isUnir = screenName === 'unir';
+    const isHome = !isAnexos && !isUnir;
+
+    els.launcherScreen.hidden = !isHome;
+    els.workspace.hidden = !isAnexos;
+    if (els.mergeWorkspace) {
+      els.mergeWorkspace.hidden = !isUnir;
+    }
 
     if (updateHistory) {
-      const targetUrl = isWorkspace
-        ? '#anexos'
-        : window.location.pathname + window.location.search;
+      let targetUrl = window.location.pathname + window.location.search;
+      if (isAnexos) targetUrl = '#anexos';
+      else if (isUnir) targetUrl = '#unir';
+
       if (window.history && typeof window.history.pushState === 'function') {
         window.history.pushState({ screen: screenName }, '', targetUrl);
-      } else if (isWorkspace) {
-        window.location.hash = '#anexos';
+      } else {
+        window.location.hash = isAnexos ? '#anexos' : isUnir ? '#unir' : '';
       }
     }
 
-    if (isWorkspace && getActiveItem()) {
+    if (isAnexos && getActiveItem()) {
       window.requestAnimationFrame(() => {
         state.cachedPageRender = null;
         renderPreview();
@@ -1304,12 +1314,24 @@
     }
   }
 
+  function getScreenFromHash() {
+    if (window.location.hash === '#anexos') return 'anexos';
+    if (window.location.hash === '#unir') return 'unir';
+    return 'home';
+  }
+
   function bindEvents() {
     els.openAnexosBtn.addEventListener('click', () => showScreen('anexos', true));
+    if (els.openUnirBtn) {
+      els.openUnirBtn.addEventListener('click', () => showScreen('unir', true));
+    }
     els.backToHomeBtn.addEventListener('click', () => showScreen('home', true));
+    if (els.mergeBackBtn) {
+      els.mergeBackBtn.addEventListener('click', () => showScreen('home', true));
+    }
 
     window.addEventListener('popstate', () => {
-      showScreen(window.location.hash === '#anexos' ? 'anexos' : 'home', false);
+      showScreen(getScreenFromHash(), false);
     });
 
     els.launcherScreen.addEventListener('dragover', (e) => {
@@ -1472,6 +1494,20 @@
     });
   }
 
+  // Utilidades compartidas entre módulos (Anexos PDF y Unir PDF)
+  window.__PdfShared = {
+    A4_WIDTH_PT,
+    A4_HEIGHT_PT,
+    generateId,
+    clampNumber,
+    formatPageRange,
+    getEffectivePageBox,
+    normalizeRotation,
+    visualToPdfPoint,
+    openPdfJsDocument,
+    convertImageFileToPdfBytes,
+  };
+
   // Exponer utilidades para pruebas automatizadas
   window.__AnexoPdfApp = {
     computeStampLayout,
@@ -1490,5 +1526,5 @@
   syncSettingsUI();
   bindEvents();
   renderAll();
-  showScreen(window.location.hash === '#anexos' ? 'anexos' : 'home', false);
+  showScreen(getScreenFromHash(), false);
 })();
