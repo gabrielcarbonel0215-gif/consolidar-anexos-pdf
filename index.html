@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=202611291115" />
+  <link rel="stylesheet" href="styles.css?v=202611291215" />
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
@@ -618,6 +618,7 @@
           spellcheck="false"
         />
         <button type="button" class="toolbar-btn merge-action-btn" id="merge-modal-all-btn">Todas</button>
+        <span class="modal-range-hint meta-mono" id="merge-modal-range-hint" hidden></span>
       </div>
 
       <div class="modal-pages-grid" id="merge-modal-pages-grid"></div>
@@ -658,31 +659,34 @@
       </div>
 
       <div class="editor-tools" role="toolbar" aria-label="Herramientas de edición">
-        <button type="button" class="editor-tool-btn is-active" data-tool="select" title="Seleccionar y mover">
+        <button type="button" class="editor-tool-btn is-active" data-tool="select" title="Seleccionar y mover (V)">
           <span>Mover</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="edit-text" title="Editar texto existente en el PDF">
+        <span class="editor-tools-sep" aria-hidden="true"></span>
+        <button type="button" class="editor-tool-btn" data-tool="edit-text" title="Editar texto existente en el PDF (E)">
           <span>Editar texto</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="text" title="Añadir nuevo cuadro de texto">
+        <button type="button" class="editor-tool-btn" data-tool="text" title="Añadir nuevo cuadro de texto (T)">
           <span>Añadir texto</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="sign" title="Agregar firma manuscrita, escrita o imagen">
+        <span class="editor-tools-sep" aria-hidden="true"></span>
+        <button type="button" class="editor-tool-btn" data-tool="sign" title="Agregar firma manuscrita, escrita o imagen (S)">
           <span>Firmar</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="image" title="Insertar imagen o sello">
+        <button type="button" class="editor-tool-btn" data-tool="image" title="Insertar imagen o sello (I)">
           <span>Imagen</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="whiteout" title="Blanquear o cubrir contenido">
+        <button type="button" class="editor-tool-btn" data-tool="whiteout" title="Blanquear o cubrir contenido (W)">
           <span>Blanquear</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="annotate" title="Resaltar, subrayar, tachar o dibujar">
+        <span class="editor-tools-sep" aria-hidden="true"></span>
+        <button type="button" class="editor-tool-btn" data-tool="annotate" title="Resaltar, subrayar, tachar o dibujar (A)">
           <span>Anotar</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="shape" title="Formas, flechas y símbolos">
+        <button type="button" class="editor-tool-btn" data-tool="shape" title="Formas, flechas y símbolos (F)">
           <span>Formas</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="link" title="Agregar enlace URL o a página">
+        <button type="button" class="editor-tool-btn" data-tool="link" title="Agregar enlace URL o a página (L)">
           <span>Enlace</span>
         </button>
       </div>
@@ -702,31 +706,16 @@
           hidden
         />
 
-        <button type="button" class="toolbar-btn merge-action-btn" id="editor-search-toggle-btn" disabled title="Buscar y reemplazar texto">
+        <button type="button" class="toolbar-btn merge-action-btn" id="editor-search-toggle-btn" disabled title="Buscar y reemplazar texto (Ctrl+F)">
           <span>Buscar</span>
         </button>
         <button type="button" class="toolbar-btn merge-action-btn" id="editor-add-file-btn" title="Abrir PDF o anexar más páginas">
           <span>+ Archivo</span>
         </button>
-        <button type="button" class="toolbar-btn merge-action-btn is-danger-text" id="editor-clear-doc-btn" hidden title="Eliminar documento actual y volver a cargar">
+        <span class="toolbar-sep editor-topbar-sep" id="editor-clear-sep" aria-hidden="true" hidden></span>
+        <button type="button" class="toolbar-btn merge-action-btn editor-clear-btn" id="editor-clear-doc-btn" hidden title="Eliminar documento actual y volver a cargar">
           <span>Eliminar PDF</span>
         </button>
-
-        <div class="toolbar-group">
-          <button type="button" class="toolbar-icon-btn" id="editor-zoom-out-btn" title="Alejar" aria-label="Alejar" disabled>
-            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-              <path d="M3.25 7H10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            </svg>
-          </button>
-          <button type="button" class="toolbar-btn toolbar-zoom-reset" id="editor-zoom-fit-btn" title="Ajustar al lienzo" disabled>
-            Ajustar
-          </button>
-          <button type="button" class="toolbar-icon-btn" id="editor-zoom-in-btn" title="Acercar" aria-label="Acercar" disabled>
-            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-              <path d="M7 3.25V10.75M3.25 7H10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            </svg>
-          </button>
-        </div>
       </div>
     </header>
 
@@ -771,11 +760,10 @@
 
         <div class="editor-canvas-shell" id="editor-canvas-shell" hidden>
           <div class="editor-page-bar" id="editor-page-bar">
-            <span class="meta-mono" id="editor-page-indicator">Página 1 de 1</span>
+            <span class="meta-mono" id="editor-page-indicator">Página 1</span>
             <div class="editor-page-bar-actions">
               <button type="button" class="toolbar-btn merge-action-btn" id="editor-page-rot-left" title="Girar página 90° a la izquierda">↺ 90°</button>
               <button type="button" class="toolbar-btn merge-action-btn" id="editor-page-rot-right" title="Girar página 90° a la derecha">↻ 90°</button>
-              <button type="button" class="toolbar-btn merge-action-btn" id="editor-page-insert-blank" title="Insertar página en blanco después">+ Blanca</button>
               <button type="button" class="toolbar-btn merge-action-btn" id="editor-page-dup" title="Duplicar esta página">Duplicar</button>
               <button type="button" class="toolbar-btn merge-action-btn is-danger-text" id="editor-page-del" title="Eliminar esta página">Eliminar</button>
             </div>
@@ -794,6 +782,80 @@
                 aria-label="Editor de texto directo"
               ></textarea>
             </div>
+          </div>
+
+          <div class="editor-zoom-hud" id="editor-zoom-bar" role="toolbar" aria-label="Zoom y navegación de página">
+            <div class="editor-hud-nav">
+              <button type="button" class="editor-hud-icon-btn" id="editor-nav-prev" title="Página anterior" aria-label="Página anterior">
+                <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                  <path d="M8.5 3.5L5 7L8.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+              <span class="editor-hud-page meta-mono" id="editor-nav-label">1 / 1</span>
+              <button type="button" class="editor-hud-icon-btn" id="editor-nav-next" title="Página siguiente" aria-label="Página siguiente">
+                <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                  <path d="M5.5 3.5L9 7L5.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+
+            <span class="editor-hud-sep" aria-hidden="true"></span>
+
+            <button type="button" class="editor-hud-icon-btn" id="editor-zoom-out-btn" title="Alejar (Ctrl + -)" aria-label="Alejar" disabled>
+              <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M3.25 7H10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+
+            <div class="editor-zoom-menu-wrap" id="editor-zoom-menu-wrap">
+              <button
+                type="button"
+                class="editor-hud-pct-btn meta-mono"
+                id="editor-zoom-pct-btn"
+                title="Presets de zoom"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                disabled
+              >
+                100%
+              </button>
+              <div class="editor-zoom-menu" id="editor-zoom-menu" role="menu" aria-label="Presets de zoom" hidden>
+                <button type="button" class="editor-zoom-menu-item" role="menuitem" data-zoom-preset="fit-width">
+                  <span>Ajustar al ancho</span>
+                </button>
+                <button type="button" class="editor-zoom-menu-item" role="menuitem" data-zoom-preset="fit-page">
+                  <span>Ajustar página completa</span>
+                </button>
+                <div class="editor-zoom-menu-sep" role="separator"></div>
+                <button type="button" class="editor-zoom-menu-item" role="menuitem" data-zoom-preset="0.75">
+                  <span class="meta-mono">75%</span>
+                </button>
+                <button type="button" class="editor-zoom-menu-item" role="menuitem" data-zoom-preset="1">
+                  <span class="meta-mono">100%</span>
+                </button>
+                <button type="button" class="editor-zoom-menu-item" role="menuitem" data-zoom-preset="1.25">
+                  <span class="meta-mono">125%</span>
+                </button>
+                <button type="button" class="editor-zoom-menu-item" role="menuitem" data-zoom-preset="1.5">
+                  <span class="meta-mono">150%</span>
+                </button>
+                <button type="button" class="editor-zoom-menu-item" role="menuitem" data-zoom-preset="2">
+                  <span class="meta-mono">200%</span>
+                </button>
+              </div>
+            </div>
+
+            <button type="button" class="editor-hud-icon-btn" id="editor-zoom-in-btn" title="Acercar (Ctrl + +)" aria-label="Acercar" disabled>
+              <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M7 3.25V10.75M3.25 7H10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+
+            <span class="editor-hud-sep" aria-hidden="true"></span>
+
+            <button type="button" class="editor-hud-fit-btn" id="editor-zoom-fit-btn" title="Ajustar página al lienzo (Ctrl + 0)" disabled>
+              Ajustar
+            </button>
           </div>
         </div>
       </main>
@@ -849,7 +911,7 @@
               id="editor-output-filename"
               class="input input-mono"
               type="text"
-              value="Documento_Editado.pdf"
+              value="Documento_editado.pdf"
               autocomplete="off"
               spellcheck="false"
             />
@@ -926,9 +988,9 @@
     </div>
   </div>
 
-  <script src="app.js?v=202611291115"></script>
-  <script src="merge.js?v=202611291115"></script>
-  <script src="font-engine.js?v=202611291115"></script>
-  <script src="editor.js?v=202611291115"></script>
+  <script src="app.js?v=202611291215"></script>
+  <script src="merge.js?v=202611291215"></script>
+  <script src="font-engine.js?v=202611291215"></script>
+  <script src="editor.js?v=202611291215"></script>
 </body>
 </html>

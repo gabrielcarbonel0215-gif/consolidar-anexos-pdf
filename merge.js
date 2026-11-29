@@ -9,9 +9,12 @@
     sortAsc: true,
     dragSourceId: null,
     modalItemId: null,
-    thumbCache: new Map(), // key -> dataCanvas
+    modalObserver: null,
+    thumbCache: new Map(), // LRU key -> dataCanvas
     isMerging: false,
   };
+
+  const MAX_MERGE_THUMB_CACHE = 80;
 
   const els = {
     stage: document.getElementById('merge-stage'),
@@ -45,6 +48,7 @@
     modalCloseBtn: document.getElementById('merge-modal-close-btn'),
     modalRangeInput: document.getElementById('merge-modal-range-input'),
     modalAllBtn: document.getElementById('merge-modal-all-btn'),
+    modalRangeHint: document.getElementById('merge-modal-range-hint'),
     modalPagesGrid: document.getElementById('merge-modal-pages-grid'),
     modalSelectedInfo: document.getElementById('merge-modal-selected-info'),
     modalDoneBtn: document.getElementById('merge-modal-done-btn'),
@@ -211,6 +215,10 @@
   async function renderThumbnailIntoCanvas(item, pageNumber, targetCanvas, maxDim = 220) {
     const cacheKey = `${item.id}|${pageNumber}|${item.rotationDeg}|${maxDim}`;
     let cached = mergeState.thumbCache.get(cacheKey);
+    if (cached) {
+      mergeState.thumbCache.delete(cacheKey);
+      mergeState.thumbCache.set(cacheKey, cached);
+    }
 
     if (!cached) {
       const page = await item.pdfJsDoc.getPage(pageNumber);
@@ -233,6 +241,10 @@
         cssH: vp.height,
       };
       mergeState.thumbCache.set(cacheKey, cached);
+      while (mergeState.thumbCache.size > MAX_MERGE_THUMB_CACHE) {
+        const oldestKey = mergeState.thumbCache.keys().next().value;
+        mergeState.thumbCache.delete(oldestKey);
+      }
     }
 
     targetCanvas.width = cached.canvas.width;
@@ -264,6 +276,9 @@
     const item = mergeState.items.find((x) => x.id === id);
     if (!item) return;
     item.rotationDeg = (item.rotationDeg + 90) % 360;
+    for (const key of Array.from(mergeState.thumbCache.keys())) {
+      if (key.startsWith(`${id}|`)) mergeState.thumbCache.delete(key);
+    }
     renderMergeAll();
     if (mergeState.modalItemId === id) {
       renderModalPages(item);
@@ -322,12 +337,23 @@
       return;
     }
 
+    const nameTotals = new Map();
+    for (const it of mergeState.items) {
+      nameTotals.set(it.name, (nameTotals.get(it.name) || 0) + 1);
+    }
+    const nameSeen = new Map();
+
     let cursor = 1;
     mergeState.items.forEach((item, idx) => {
       const count = item.selectedPages.length;
       const start = cursor;
       const end = cursor + count - 1;
       cursor = end + 1;
+
+      const seenCount = (nameSeen.get(item.name) || 0) + 1;
+      nameSeen.set(item.name, seenCount);
+      const isDup = (nameTotals.get(item.name) || 0) > 1;
+      const displayName = isDup ? `${item.name} (#${seenCount})` : item.name;
 
       const li = document.createElement('li');
       li.className = 'merge-summary-row';
@@ -341,8 +367,8 @@
 
       const name = document.createElement('span');
       name.className = 'merge-summary-name';
-      name.textContent = item.name;
-      name.title = item.name;
+      name.textContent = displayName;
+      name.title = `${displayName} · ${formatBytes(item.sizeBytes)}`;
 
       left.appendChild(num);
       left.appendChild(name);
@@ -538,6 +564,10 @@
     }`;
     els.modalSelectedInfo.textContent = `${item.selectedPages.length} de ${item.pageCount} seleccionadas`;
     els.modalRangeInput.value = pagesToRangeString(item.selectedPages, item.pageCount);
+    if (els.modalRangeHint) {
+      els.modalRangeHint.hidden = true;
+      els.modalRangeHint.textContent = '';
+    }
   }
 
   function syncModalTileClasses(item) {
@@ -550,9 +580,33 @@
   }
 
   function renderModalPages(item) {
+    if (mergeState.modalObserver) {
+      mergeState.modalObserver.disconnect();
+      mergeState.modalObserver = null;
+    }
     updateModalMeta(item);
     els.modalPagesGrid.innerHTML = '';
     const selectedSet = new Set(item.selectedPages);
+
+    const useLazy = typeof IntersectionObserver === 'function';
+    if (useLazy) {
+      mergeState.modalObserver = new IntersectionObserver(
+        (entries) => {
+          for (const ent of entries) {
+            if (!ent.isIntersecting) continue;
+            const tile = ent.target;
+            const pNum = Number(tile.dataset.page);
+            const canvas = tile.querySelector('canvas');
+            if (pNum && canvas && !canvas.dataset.rendered) {
+              canvas.dataset.rendered = '1';
+              renderThumbnailIntoCanvas(item, pNum, canvas, 180).catch(() => {});
+            }
+            mergeState.modalObserver?.unobserve(tile);
+          }
+        },
+        { root: els.modalPagesGrid, rootMargin: '220px' }
+      );
+    }
 
     for (let p = 1; p <= item.pageCount; p += 1) {
       const tile = document.createElement('button');
@@ -587,7 +641,11 @@
       });
 
       els.modalPagesGrid.appendChild(tile);
-      renderThumbnailIntoCanvas(item, p, canvas, 180).catch(() => {});
+      if (useLazy) {
+        mergeState.modalObserver.observe(tile);
+      } else {
+        renderThumbnailIntoCanvas(item, p, canvas, 180).catch(() => {});
+      }
     }
   }
 
@@ -600,6 +658,14 @@
   }
 
   function closeModal() {
+    if (mergeState.modalObserver) {
+      mergeState.modalObserver.disconnect();
+      mergeState.modalObserver = null;
+    }
+    if (els.modalRangeHint) {
+      els.modalRangeHint.hidden = true;
+      els.modalRangeHint.textContent = '';
+    }
     mergeState.modalItemId = null;
     els.modal.hidden = true;
     els.modalPagesGrid.innerHTML = '';
@@ -719,11 +785,11 @@
     els.downloadBtn.textContent = 'Uniendo PDF...';
 
     try {
+      await new Promise((r) => window.requestAnimationFrame(r));
       const pdfBytes = await buildMergedPdfBytes();
-      let filename = (els.outputFilename.value || '').trim() || 'Documento_Unido.pdf';
-      if (!filename.toLowerCase().endsWith('.pdf')) {
-        filename += '.pdf';
-      }
+      const raw = (els.outputFilename.value || '').trim() || 'Documento_Unido.pdf';
+      const stem = raw.replace(/\.pdf$/i, '').trim() || 'Documento_Unido';
+      const filename = `${stem}.pdf`;
 
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
@@ -810,11 +876,24 @@
     els.modalRangeInput.addEventListener('input', () => {
       const item = mergeState.items.find((x) => x.id === mergeState.modalItemId);
       if (!item) return;
-      const parsed = parsePageRangeInput(els.modalRangeInput.value, item.pageCount);
+      const rawVal = els.modalRangeInput.value.trim();
+      const parsed = parsePageRangeInput(rawVal, item.pageCount);
       if (parsed.length > 0) {
         item.selectedPages = parsed;
+        if (els.modalRangeHint) {
+          els.modalRangeHint.hidden = true;
+          els.modalRangeHint.textContent = '';
+        }
         syncModalTileClasses(item);
         renderMergeAll();
+      } else if (els.modalRangeHint) {
+        if (rawVal) {
+          els.modalRangeHint.textContent = `Rango válido: 1–${item.pageCount}`;
+          els.modalRangeHint.hidden = false;
+        } else {
+          els.modalRangeHint.hidden = true;
+          els.modalRangeHint.textContent = '';
+        }
       }
     });
 
@@ -835,6 +914,7 @@
     parsePageRangeInput,
     pagesToRangeString,
     rotateItem,
+    handleMergeFiles,
     getState: () => mergeState,
   };
 
