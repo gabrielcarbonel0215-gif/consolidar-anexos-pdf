@@ -44,12 +44,15 @@
     workspace: document.getElementById('workspace'),
     mergeWorkspace: document.getElementById('merge-workspace'),
     editorWorkspace: document.getElementById('editor-workspace'),
+    foliadorWorkspace: document.getElementById('foliador-workspace'),
     openAnexosBtn: document.getElementById('open-anexos-btn'),
     openUnirBtn: document.getElementById('open-unir-btn'),
     openEditorBtn: document.getElementById('open-editor-btn'),
+    openFoliarBtn: document.getElementById('open-foliar-btn'),
     backToHomeBtn: document.getElementById('back-to-home-btn'),
     mergeBackBtn: document.getElementById('merge-back-btn'),
     editorBackBtn: document.getElementById('editor-back-btn'),
+    foliarBackBtn: document.getElementById('foliar-back-btn'),
 
     dropzone: document.getElementById('dropzone'),
     fileInput: document.getElementById('file-input'),
@@ -1305,7 +1308,8 @@
     const isAnexos = screenName === 'anexos';
     const isUnir = screenName === 'unir';
     const isEditor = screenName === 'editor';
-    const isHome = !isAnexos && !isUnir && !isEditor;
+    const isFoliar = screenName === 'foliar';
+    const isHome = !isAnexos && !isUnir && !isEditor && !isFoliar;
 
     els.launcherScreen.hidden = !isHome;
     els.workspace.hidden = !isAnexos;
@@ -1315,17 +1319,29 @@
     if (els.editorWorkspace) {
       els.editorWorkspace.hidden = !isEditor;
     }
+    if (els.foliadorWorkspace) {
+      els.foliadorWorkspace.hidden = !isFoliar;
+    }
 
     if (updateHistory) {
       let targetUrl = window.location.pathname + window.location.search;
       if (isAnexos) targetUrl = '#anexos';
       else if (isUnir) targetUrl = '#unir';
       else if (isEditor) targetUrl = '#editar';
+      else if (isFoliar) targetUrl = '#foliar';
 
       if (window.history && typeof window.history.pushState === 'function') {
         window.history.pushState({ screen: screenName }, '', targetUrl);
       } else {
-        window.location.hash = isAnexos ? '#anexos' : isUnir ? '#unir' : isEditor ? '#editar' : '';
+        window.location.hash = isAnexos
+          ? '#anexos'
+          : isUnir
+            ? '#unir'
+            : isEditor
+              ? '#editar'
+              : isFoliar
+                ? '#foliar'
+                : '';
       }
     }
 
@@ -1338,12 +1354,16 @@
     if (isEditor && window.__EditorPdfApp && typeof window.__EditorPdfApp.onEnterScreen === 'function') {
       window.requestAnimationFrame(() => window.__EditorPdfApp.onEnterScreen());
     }
+    if (isFoliar && window.__FoliadorPdfApp && typeof window.__FoliadorPdfApp.onEnterScreen === 'function') {
+      window.requestAnimationFrame(() => window.__FoliadorPdfApp.onEnterScreen());
+    }
   }
 
   function getScreenFromHash() {
     if (window.location.hash === '#anexos') return 'anexos';
     if (window.location.hash === '#unir') return 'unir';
     if (window.location.hash === '#editar') return 'editor';
+    if (window.location.hash === '#foliar') return 'foliar';
     return 'home';
   }
 
@@ -1355,6 +1375,9 @@
     if (els.openEditorBtn) {
       els.openEditorBtn.addEventListener('click', () => showScreen('editor', true));
     }
+    if (els.openFoliarBtn) {
+      els.openFoliarBtn.addEventListener('click', () => showScreen('foliar', true));
+    }
     els.backToHomeBtn.addEventListener('click', () => showScreen('home', true));
     if (els.mergeBackBtn) {
       els.mergeBackBtn.addEventListener('click', () => showScreen('home', true));
@@ -1364,6 +1387,9 @@
         if (window.__EditorPdfApp && !window.__EditorPdfApp.confirmLeaveIfDirty()) return;
         showScreen('home', true);
       });
+    }
+    if (els.foliarBackBtn) {
+      els.foliarBackBtn.addEventListener('click', () => showScreen('home', true));
     }
 
     window.addEventListener('popstate', () => {
@@ -1378,7 +1404,12 @@
       showScreen(nextScreen, false);
     });
 
-    const polaroids = [els.openAnexosBtn, els.openUnirBtn, els.openEditorBtn].filter(Boolean);
+    const polaroids = [
+      els.openAnexosBtn,
+      els.openUnirBtn,
+      els.openEditorBtn,
+      els.openFoliarBtn,
+    ].filter(Boolean);
     const clearPolaroidDrag = () => polaroids.forEach((p) => p.classList.remove('is-dragover'));
 
     els.launcherScreen.addEventListener('dragover', (e) => {
@@ -1407,6 +1438,11 @@
       if (e.target.closest('#open-editor-btn')) {
         showScreen('editor', true);
         window.__EditorPdfApp?.importFiles?.(files);
+        return;
+      }
+      if (e.target.closest('#open-foliar-btn')) {
+        showScreen('foliar', true);
+        window.__FoliadorPdfApp?.handleFoliarFiles?.(files);
         return;
       }
       showScreen('anexos', true);
