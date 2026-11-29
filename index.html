@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=202611290350" />
+  <link rel="stylesheet" href="styles.css?v=202611290355" />
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 </head>
@@ -660,8 +660,11 @@
         <button type="button" class="editor-tool-btn is-active" data-tool="select" title="Seleccionar y mover">
           <span>Mover</span>
         </button>
-        <button type="button" class="editor-tool-btn" data-tool="text" title="Añadir o reemplazar texto existente">
-          <span>Texto</span>
+        <button type="button" class="editor-tool-btn" data-tool="edit-text" title="Editar texto existente en el PDF">
+          <span>Editar texto</span>
+        </button>
+        <button type="button" class="editor-tool-btn" data-tool="text" title="Añadir nuevo cuadro de texto">
+          <span>Añadir texto</span>
         </button>
         <button type="button" class="editor-tool-btn" data-tool="sign" title="Agregar firma manuscrita, escrita o imagen">
           <span>Firmar</span>
@@ -922,8 +925,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=202611290350"></script>
-  <script src="merge.js?v=202611290350"></script>
-  <script src="editor.js?v=202611290350"></script>
+  <script src="app.js?v=202611290355"></script>
+  <script src="merge.js?v=202611290355"></script>
+  <script src="editor.js?v=202611290355"></script>
 </body>
 </html>
