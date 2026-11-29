@@ -17,16 +17,19 @@ Aplicación web estática (HTML, CSS y JavaScript puro, sin paso de compilación
 - **Exportación avanzada 100 % local**: Nombre de archivo editable (`Documento_Unido.pdf`), opción para uniformar páginas heterogéneas a formato A4 y numeración automática al pie.
 
 ### 3. Editar PDF
-- **Edición y añadido de texto con detección estética automática**: Clic en el lienzo para insertar texto o clic sobre líneas existentes del PDF para detectar automáticamente tipografía (`Helvetica`/`Arial`, `Times`, `Courier`), peso (`Negrita`), inclinación (`Cursiva`), subrayado, alineación (`Izquierda`, `Centro`, `Derecha`), tamaño en `pt`, espaciado entre caracteres, color exacto de tinta y fondo original (color sólido o parche degradado/textura preservando el diseño), con botón para restaurar el formato detectado y botón **Eliminar PDF** para reiniciar y cargar otro archivo.
+- **Motor tipográfico Unicode con `@pdf-lib/fontkit` (`/fonts`)**: Biblioteca local de 17 familias en 4 variantes (`Regular`, `Bold`, `Italic`, `BoldItalic`, carga diferida con caché en memoria y respaldo CDN) con soporte completo para español (`á é í ó ú ü ñ Ñ ¿ ¡ ° § — “ ”`), equivalentes métricos (`Liberation Sans/Serif/Mono`, `Carlito`, `Caladea`, `DejaVu Sans`) y mapeador inteligente de nombres internos de fuentes PDF (`BCDEEE+Calibri-BoldItalic`, `TimesNewRomanPSMT`, `Arial-BoldMT`, etc.).
+- **Separación clara entre `Editar texto` y `Añadir texto`**: Haz clic o doble clic sobre texto existente para editar líneas completas detectando fuente, tamaño, peso, cursiva, subrayado, tachado, rotación interna (`0°/90°/180°/270°`), color (`RGB`, `CMYK`, grises) y fondo (muestreo automático de perímetro o parche degradado/textura); o usa `Añadir texto` heredando automáticamente el estilo del bloque vecino.
 - **Firmas, imágenes y sellos**: Modal multipestaña para **Dibujar** firma, **Escribir** firma tipográfica o **Subir imagen**, además de sellos rápidos (`APROBADO`, `BORRADOR`, `REVISADO` o personalizado con fecha).
-- **Anotaciones, formas, blanqueado y enlaces**: `Resaltar`, `Subrayar`, `Tachar`, `Lápiz`, `Marcador`, `Rectángulo`, `Elipse`, `Línea`, `Flecha`, marcas `✓`/`✕`, `Blanquear` opaco y enlaces reales (`/Link` a URL, correo o página).
-- **Buscar y reemplazar + gestión de páginas**: Búsqueda en todas las páginas, reemplazo unitario o masivo respetando la tipografía y fondo originales, `Deshacer`/`Rehacer` (`Ctrl+Z`/`Ctrl+Y`), rotación `±90°`, insertar página en blanco, duplicar, reordenar y eliminar páginas.
+- **Anotaciones, formas, blanqueado inteligente y enlaces**: `Resaltar`, `Subrayar`, `Tachar`, `Lápiz`, `Marcador`, `Rectángulo`, `Elipse`, `Línea`, `Flecha`, marcas `✓`/`✕`, `Blanquear` con muestreo automático del color de fondo real y enlaces reales (`/Link` a URL, correo o página).
+- **Buscar y reemplazar + gestión de páginas**: Búsqueda en todas las páginas, reemplazo unitario o masivo respetando tipografía y fondo originales, `Deshacer`/`Rehacer` (`Ctrl+Z`/`Ctrl+Y`), control de `Escala/Zoom`, aviso claro en PDFs protegidos con contraseña, rotación `±90°`, insertar página en blanco, duplicar, reordenar y eliminar páginas.
 
 ## Estructura del proyecto
 
-- `index.html` — Pantalla inicial Polaroid con las 3 tarjetas, espacios de trabajo y carga vía CDN de `pdf-lib` y `pdf.js`.
+- `index.html` — Pantalla inicial Polaroid con las 3 tarjetas, espacios de trabajo y carga vía CDN de `pdf-lib`, `@pdf-lib/fontkit` y `pdf.js`.
 - `styles.css` — Estilos minimalistas estilo iOS/Apple.
 - `app.js` — Navegación, utilidades PDF compartidas y herramienta **Anexos PDF**.
 - `merge.js` — Lógica completa de **Unir PDF**.
-- `editor.js` — Lógica completa de **Editar PDF**.
+- `font-engine.js` — Motor tipográfico lazy-load, registro CSS `FontFace`, mapeo de nombres internos de PDF e incrustación `@pdf-lib/fontkit`.
+- `editor.js` — Lógica completa de **Editar PDF** e inspección vectorial (`OperatorList`, rotación, `CropBox`, subrayado/tachado y fondo real).
+- `fonts/` — Catálogo (`catalog.json`) y 68 variantes de fuentes locales en Base64 WOFF listas para servir de forma estática sin CORS.
 - `README.md` — Documentación del proyecto.

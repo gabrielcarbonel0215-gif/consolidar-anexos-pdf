@@ -1,0 +1,617 @@
+{
+  "version": 1,
+  "families": [
+    {
+      "id": "liberation-sans",
+      "label": "Arial / Liberation Sans",
+      "category": "sans",
+      "cssName": "PdfFontLiberationSans",
+      "variants": {
+        "regular": {
+          "local": "./fonts/liberation-sans-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/arimo/files/arimo-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 14768
+        },
+        "bold": {
+          "local": "./fonts/liberation-sans-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/arimo/files/arimo-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 14916
+        },
+        "italic": {
+          "local": "./fonts/liberation-sans-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/arimo/files/arimo-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 15912
+        },
+        "boldItalic": {
+          "local": "./fonts/liberation-sans-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/arimo/files/arimo-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 15952
+        }
+      }
+    },
+    {
+      "id": "carlito",
+      "label": "Calibri / Carlito",
+      "category": "sans",
+      "cssName": "PdfFontCarlito",
+      "variants": {
+        "regular": {
+          "local": "./fonts/carlito-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/carlito/files/carlito-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 22880
+        },
+        "bold": {
+          "local": "./fonts/carlito-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/carlito/files/carlito-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 23376
+        },
+        "italic": {
+          "local": "./fonts/carlito-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/carlito/files/carlito-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 24056
+        },
+        "boldItalic": {
+          "local": "./fonts/carlito-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/carlito/files/carlito-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 24624
+        }
+      }
+    },
+    {
+      "id": "inter",
+      "label": "Inter",
+      "category": "sans",
+      "cssName": "PdfFontInter",
+      "variants": {
+        "regular": {
+          "local": "./fonts/inter-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/inter/files/inter-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 30696
+        },
+        "bold": {
+          "local": "./fonts/inter-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/inter/files/inter-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 31320
+        },
+        "italic": {
+          "local": "./fonts/inter-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/inter/files/inter-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 32420
+        },
+        "boldItalic": {
+          "local": "./fonts/inter-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/inter/files/inter-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 33160
+        }
+      }
+    },
+    {
+      "id": "roboto",
+      "label": "Roboto",
+      "category": "sans",
+      "cssName": "PdfFontRoboto",
+      "variants": {
+        "regular": {
+          "local": "./fonts/roboto-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/roboto/files/roboto-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 21060
+        },
+        "bold": {
+          "local": "./fonts/roboto-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/roboto/files/roboto-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 21216
+        },
+        "italic": {
+          "local": "./fonts/roboto-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/roboto/files/roboto-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 22856
+        },
+        "boldItalic": {
+          "local": "./fonts/roboto-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/roboto/files/roboto-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 22964
+        }
+      }
+    },
+    {
+      "id": "open-sans",
+      "label": "Open Sans",
+      "category": "sans",
+      "cssName": "PdfFontOpenSans",
+      "variants": {
+        "regular": {
+          "local": "./fonts/open-sans-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/open-sans/files/open-sans-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 17252
+        },
+        "bold": {
+          "local": "./fonts/open-sans-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/open-sans/files/open-sans-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 16684
+        },
+        "italic": {
+          "local": "./fonts/open-sans-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/open-sans/files/open-sans-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 17944
+        },
+        "boldItalic": {
+          "local": "./fonts/open-sans-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/open-sans/files/open-sans-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 17372
+        }
+      }
+    },
+    {
+      "id": "lato",
+      "label": "Lato",
+      "category": "sans",
+      "cssName": "PdfFontLato",
+      "variants": {
+        "regular": {
+          "local": "./fonts/lato-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/lato/files/lato-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 17452
+        },
+        "bold": {
+          "local": "./fonts/lato-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/lato/files/lato-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 17624
+        },
+        "italic": {
+          "local": "./fonts/lato-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/lato/files/lato-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 18588
+        },
+        "boldItalic": {
+          "local": "./fonts/lato-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/lato/files/lato-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 18564
+        }
+      }
+    },
+    {
+      "id": "dejavu-sans",
+      "label": "DejaVu / Verdana",
+      "category": "sans",
+      "cssName": "PdfFontDejaVuSans",
+      "variants": {
+        "regular": {
+          "local": "./fonts/dejavu-sans-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/dejavu-sans/files/dejavu-sans-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 370508
+        },
+        "bold": {
+          "local": "./fonts/dejavu-sans-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/dejavu-sans/files/dejavu-sans-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 344484
+        },
+        "italic": {
+          "local": "./fonts/dejavu-sans-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/dejavu-sans/files/dejavu-sans-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 321652
+        },
+        "boldItalic": {
+          "local": "./fonts/dejavu-sans-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/dejavu-sans/files/dejavu-sans-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 322056
+        }
+      }
+    },
+    {
+      "id": "montserrat",
+      "label": "Montserrat",
+      "category": "sans",
+      "cssName": "PdfFontMontserrat",
+      "variants": {
+        "regular": {
+          "local": "./fonts/montserrat-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/montserrat/files/montserrat-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 20648
+        },
+        "bold": {
+          "local": "./fonts/montserrat-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/montserrat/files/montserrat-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 20672
+        },
+        "italic": {
+          "local": "./fonts/montserrat-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/montserrat/files/montserrat-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 21336
+        },
+        "boldItalic": {
+          "local": "./fonts/montserrat-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/montserrat/files/montserrat-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 21468
+        }
+      }
+    },
+    {
+      "id": "noto-sans",
+      "label": "Noto Sans",
+      "category": "sans",
+      "cssName": "PdfFontNotoSans",
+      "variants": {
+        "regular": {
+          "local": "./fonts/noto-sans-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 16688
+        },
+        "bold": {
+          "local": "./fonts/noto-sans-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans/files/noto-sans-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 16956
+        },
+        "italic": {
+          "local": "./fonts/noto-sans-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans/files/noto-sans-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 17496
+        },
+        "boldItalic": {
+          "local": "./fonts/noto-sans-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans/files/noto-sans-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 17580
+        }
+      }
+    },
+    {
+      "id": "liberation-serif",
+      "label": "Times / Liberation Serif",
+      "category": "serif",
+      "cssName": "PdfFontLiberationSerif",
+      "variants": {
+        "regular": {
+          "local": "./fonts/liberation-serif-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/tinos/files/tinos-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 14228
+        },
+        "bold": {
+          "local": "./fonts/liberation-serif-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/tinos/files/tinos-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 15056
+        },
+        "italic": {
+          "local": "./fonts/liberation-serif-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/tinos/files/tinos-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 15568
+        },
+        "boldItalic": {
+          "local": "./fonts/liberation-serif-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/tinos/files/tinos-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 15596
+        }
+      }
+    },
+    {
+      "id": "caladea",
+      "label": "Cambria / Caladea",
+      "category": "serif",
+      "cssName": "PdfFontCaladea",
+      "variants": {
+        "regular": {
+          "local": "./fonts/caladea-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/caladea/files/caladea-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 17308
+        },
+        "bold": {
+          "local": "./fonts/caladea-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/caladea/files/caladea-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 17108
+        },
+        "italic": {
+          "local": "./fonts/caladea-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/caladea/files/caladea-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 18600
+        },
+        "boldItalic": {
+          "local": "./fonts/caladea-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/caladea/files/caladea-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 18300
+        }
+      }
+    },
+    {
+      "id": "eb-garamond",
+      "label": "EB Garamond",
+      "category": "serif",
+      "cssName": "PdfFontEBGaramond",
+      "variants": {
+        "regular": {
+          "local": "./fonts/eb-garamond-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/eb-garamond/files/eb-garamond-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 28608
+        },
+        "bold": {
+          "local": "./fonts/eb-garamond-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/eb-garamond/files/eb-garamond-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 30100
+        },
+        "italic": {
+          "local": "./fonts/eb-garamond-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/eb-garamond/files/eb-garamond-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 30864
+        },
+        "boldItalic": {
+          "local": "./fonts/eb-garamond-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/eb-garamond/files/eb-garamond-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 32436
+        }
+      }
+    },
+    {
+      "id": "gelasio",
+      "label": "Georgia / Gelasio",
+      "category": "serif",
+      "cssName": "PdfFontGelasio",
+      "variants": {
+        "regular": {
+          "local": "./fonts/gelasio-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/gelasio/files/gelasio-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 24384
+        },
+        "bold": {
+          "local": "./fonts/gelasio-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/gelasio/files/gelasio-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 24620
+        },
+        "italic": {
+          "local": "./fonts/gelasio-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/gelasio/files/gelasio-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 27112
+        },
+        "boldItalic": {
+          "local": "./fonts/gelasio-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/gelasio/files/gelasio-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 27264
+        }
+      }
+    },
+    {
+      "id": "merriweather",
+      "label": "Merriweather",
+      "category": "serif",
+      "cssName": "PdfFontMerriweather",
+      "variants": {
+        "regular": {
+          "local": "./fonts/merriweather-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/merriweather/files/merriweather-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 66996
+        },
+        "bold": {
+          "local": "./fonts/merriweather-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/merriweather/files/merriweather-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 66668
+        },
+        "italic": {
+          "local": "./fonts/merriweather-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/merriweather/files/merriweather-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 71092
+        },
+        "boldItalic": {
+          "local": "./fonts/merriweather-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/merriweather/files/merriweather-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 70772
+        }
+      }
+    },
+    {
+      "id": "noto-serif",
+      "label": "Noto Serif",
+      "category": "serif",
+      "cssName": "PdfFontNotoSerif",
+      "variants": {
+        "regular": {
+          "local": "./fonts/noto-serif-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/noto-serif/files/noto-serif-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 17812
+        },
+        "bold": {
+          "local": "./fonts/noto-serif-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/noto-serif/files/noto-serif-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 18544
+        },
+        "italic": {
+          "local": "./fonts/noto-serif-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/noto-serif/files/noto-serif-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 19720
+        },
+        "boldItalic": {
+          "local": "./fonts/noto-serif-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/noto-serif/files/noto-serif-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 20024
+        }
+      }
+    },
+    {
+      "id": "liberation-mono",
+      "label": "Courier / Liberation Mono",
+      "category": "mono",
+      "cssName": "PdfFontLiberationMono",
+      "variants": {
+        "regular": {
+          "local": "./fonts/liberation-mono-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/cousine/files/cousine-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 12536
+        },
+        "bold": {
+          "local": "./fonts/liberation-mono-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/cousine/files/cousine-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 12612
+        },
+        "italic": {
+          "local": "./fonts/liberation-mono-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/cousine/files/cousine-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 13544
+        },
+        "boldItalic": {
+          "local": "./fonts/liberation-mono-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/cousine/files/cousine-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 13728
+        }
+      }
+    },
+    {
+      "id": "roboto-mono",
+      "label": "Roboto Mono",
+      "category": "mono",
+      "cssName": "PdfFontRobotoMono",
+      "variants": {
+        "regular": {
+          "local": "./fonts/roboto-mono-regular.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/roboto-mono/files/roboto-mono-latin-400-normal.woff",
+          "weight": "400",
+          "style": "normal",
+          "bytes": 15720
+        },
+        "bold": {
+          "local": "./fonts/roboto-mono-bold.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/roboto-mono/files/roboto-mono-latin-700-normal.woff",
+          "weight": "700",
+          "style": "normal",
+          "bytes": 15848
+        },
+        "italic": {
+          "local": "./fonts/roboto-mono-italic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/roboto-mono/files/roboto-mono-latin-400-italic.woff",
+          "weight": "400",
+          "style": "italic",
+          "bytes": 17396
+        },
+        "boldItalic": {
+          "local": "./fonts/roboto-mono-boldItalic.woff.b64",
+          "cdn": "https://cdn.jsdelivr.net/npm/@fontsource/roboto-mono/files/roboto-mono-latin-700-italic.woff",
+          "weight": "700",
+          "style": "italic",
+          "bytes": 17504
+        }
+      }
+    }
+  ]
+}
