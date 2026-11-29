@@ -1,6 +1,6 @@
-# Documentos PDF — Anexos, Unir y Editar PDF
+# Documentos PDF — Anexos, Unir, Editar y Foliar PDF
 
-Aplicación web estática (HTML, CSS y JavaScript puro, sin paso de compilación) con pantalla de inicio estilo Polaroid y tres herramientas 100 % locales en el navegador mediante `pdf-lib` y `pdf.js`. Ningún archivo se envía a servidores externos.
+Aplicación web estática (HTML, CSS y JavaScript puro, sin paso de compilación) con pantalla de inicio estilo Polaroid y cuatro herramientas 100 % locales en el navegador mediante `pdf-lib` y `pdf.js`. Ningún archivo se envía a servidores externos.
 
 ## Herramientas incluidas
 
@@ -23,12 +23,18 @@ Aplicación web estática (HTML, CSS y JavaScript puro, sin paso de compilación
 - **Anotaciones, formas, blanqueado inteligente y enlaces**: `Resaltar`, `Subrayar`, `Tachar`, `Lápiz`, `Marcador`, `Rectángulo`, `Elipse`, `Línea`, `Flecha`, marcas `✓`/`✕`, `Blanquear` con muestreo automático del color de fondo real y enlaces reales (`/Link` a URL, correo o página).
 - **Buscar y reemplazar + gestión de páginas**: Búsqueda en todas las páginas, reemplazo unitario o masivo respetando tipografía y fondo originales, `Deshacer`/`Rehacer` (`Ctrl+Z`/`Ctrl+Y`), control de `Escala/Zoom`, aviso claro en PDFs protegidos con contraseña, rotación `±90°`, insertar página en blanco, duplicar, reordenar y eliminar páginas.
 
+### 4. Foliar PDF
+- **Motor procedural de caligrafía a bolígrafo**: Trazos suavizados con splines Catmull-Rom, presión variable, micro-grano y múltiples variantes estructurales por dígito (`0–9`) para evitar clones en números repetidos (`55`, `44`, `33`, `11`).
+- **Tinta y muestrario en vivo**: Selección entre tinta BIC Índigo, Azul Clásico y Negro Bolígrafo, con botón de variación de semilla y vista previa exacta página por página antes de exportar.
+- **Foliación judicial e impresión**: Numeración inversa (`N → 1`) o normal (`1 → N`), folio base configurable, tamaño, rótulo de anexo por archivo, detección inteligente de espacio libre vía `pdf.js`, respaldo claro opcional, rotación de hojas horizontales a A4 vertical e inversión automática de salida para impresoras boca arriba.
+
 ## Estructura del proyecto
 
-- `index.html` — Pantalla inicial Polaroid con las 3 tarjetas, espacios de trabajo y carga vía CDN de `pdf-lib`, `@pdf-lib/fontkit` y `pdf.js`.
+- `index.html` — Pantalla inicial Polaroid con las 4 tarjetas, espacios de trabajo y carga vía CDN de `pdf-lib`, `@pdf-lib/fontkit` y `pdf.js`.
 - `styles.css` — Estilos minimalistas estilo iOS/Apple.
 - `app.js` — Navegación, utilidades PDF compartidas y herramienta **Anexos PDF**.
 - `merge.js` — Lógica completa de **Unir PDF**.
+- `foliador.js` — Motor caligráfico a bolígrafo, detección de espacio libre y flujo de **Foliar PDF**.
 - `font-engine.js` — Motor tipográfico lazy-load, registro CSS `FontFace`, mapeo de nombres internos de PDF e incrustación `@pdf-lib/fontkit`.
 - `editor.js` — Lógica completa de **Editar PDF** e inspección vectorial (`OperatorList`, rotación, `CropBox`, subrayado/tachado y fondo real).
 - `fonts/` — Catálogo (`catalog.json`) y 68 variantes de fuentes locales en Base64 WOFF listas para servir de forma estática sin CORS.

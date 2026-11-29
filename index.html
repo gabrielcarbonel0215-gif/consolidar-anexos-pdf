@@ -3,14 +3,19 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Documentos PDF — Anexos, Unir y Editar PDF</title>
+  <title>Documentos PDF — Anexos, Unir, Editar y Foliar PDF</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231c1c1e'/%3E%3Cpath d='M4.5 3.5h4.2l2.8 2.8v6.2a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z' fill='%23ffffff'/%3E%3C/svg%3E"
+  />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=202611291215" />
+  <link rel="stylesheet" href="styles.css?v=202611291300" />
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
@@ -100,6 +105,47 @@
             <div class="polaroid-caption-text">
               <span class="polaroid-title">Editar PDF</span>
               <span class="polaroid-desc">Texto, firmas, formas, blanquear y páginas</span>
+            </div>
+            <svg class="icon-16 polaroid-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+        </button>
+
+        <button type="button" class="polaroid-card" id="open-foliar-btn">
+          <div class="polaroid-frame" aria-hidden="true">
+            <div class="polaroid-folio-sheet">
+              <div class="polaroid-lines polaroid-folio-lines">
+                <span class="p-line p-line-short"></span>
+                <span class="p-line"></span>
+                <span class="p-line"></span>
+                <span class="p-line p-line-med"></span>
+              </div>
+              <div class="polaroid-folio-ink">
+                <svg viewBox="0 0 54 28" fill="none" aria-hidden="true">
+                  <path
+                    d="M21 5.5C17 4.2 10.5 4.8 8.5 8.5C7 11.4 10 13.8 14.5 13.2C20.5 12.6 23.5 17 20.5 21.2C17.6 25 10.5 25 7.5 22.5"
+                    stroke="#222a7a"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M44.5 5.2C40.5 4 33.8 4.8 32 8.8C30.8 11.5 34.2 13.4 39 12.8C44.8 12.2 47.4 17 44 21.4C41 25 34 24.8 31.2 22.2"
+                    stroke="#222a7a"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="polaroid-caption">
+            <div class="polaroid-caption-text">
+              <span class="polaroid-title">Foliar PDF</span>
+              <span class="polaroid-desc">Foliación realista a bolígrafo e impresión</span>
             </div>
             <svg class="icon-16 polaroid-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -927,6 +973,275 @@
     </div>
   </div>
 
+  <!-- ESPACIO DE TRABAJO 4: FOLIADOR JUDICIAL REALISTA -->
+  <div class="workspace foliador-workspace" id="foliador-workspace" hidden>
+    <aside class="panel-left" aria-label="Documentos y cola de foliación">
+      <div class="panel-header">
+        <div class="panel-header-row">
+          <button type="button" class="back-btn" id="foliar-back-btn" title="Volver al inicio">
+            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M8.75 3L4.75 7L8.75 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Inicio</span>
+          </button>
+        </div>
+        <h2 class="panel-title">Foliar PDF</h2>
+        <p class="panel-subtitle">Caligrafía realista a bolígrafo · 100 % local</p>
+      </div>
+
+      <div class="left-body">
+        <label class="dropzone" id="foliar-dropzone" for="foliar-file-input">
+          <input
+            id="foliar-file-input"
+            type="file"
+            accept=".pdf,application/pdf,.jpg,.jpeg,.png,image/jpeg,image/png"
+            multiple
+            hidden
+          />
+          <svg class="icon-18 dropzone-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 13V3.5M10 3.5L6.25 7.25M10 3.5L13.75 7.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M3.5 13V15.25C3.5 16.0784 4.17157 16.75 5 16.75H15C15.8284 16.75 16.5 16.0784 16.5 15.25V13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span class="dropzone-text">Arrastra PDFs o imágenes aquí</span>
+          <span class="dropzone-action">Seleccionar archivos</span>
+        </label>
+
+        <div class="status-banner" id="foliar-error-banner" role="alert" hidden>
+          <span id="foliar-error-text"></span>
+          <button type="button" class="icon-btn" id="foliar-dismiss-error-btn" aria-label="Cerrar aviso">
+            <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="section-bar">
+          <span class="section-label">Documentos (<span id="foliar-file-count">0</span>)</span>
+          <button type="button" class="text-btn" id="foliar-clear-btn" hidden>
+            Vaciar
+          </button>
+        </div>
+
+        <ul class="annex-list" id="foliar-file-list" aria-label="Lista de archivos para foliar">
+          <li class="list-empty" id="foliar-list-empty">
+            Sin documentos cargados todavía.
+          </li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="panel-center" aria-label="Vista previa de foliación">
+      <div class="preview-toolbar">
+        <div class="toolbar-doc-info">
+          <span class="toolbar-filename" id="foliar-preview-filename">Ningún documento seleccionado</span>
+          <span class="toolbar-page-meta" id="foliar-preview-meta" hidden></span>
+        </div>
+
+        <div class="toolbar-controls">
+          <div class="toolbar-group">
+            <button type="button" class="toolbar-icon-btn" id="foliar-prev-page-btn" title="Página anterior" aria-label="Página anterior" disabled>
+              <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M8.5 3.5L5 7L8.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <span class="toolbar-counter" id="foliar-page-position-label">Pág. —</span>
+            <button type="button" class="toolbar-icon-btn" id="foliar-next-page-btn" title="Página siguiente" aria-label="Página siguiente" disabled>
+              <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M5.5 3.5L9 7L5.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="toolbar-group">
+            <button type="button" class="toolbar-icon-btn" id="foliar-zoom-out-btn" title="Alejar" aria-label="Alejar" disabled>
+              <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M3.25 7H10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button type="button" class="toolbar-btn toolbar-zoom-reset" id="foliar-zoom-fit-btn" title="Ajustar al lienzo" disabled>
+              Ajustar
+            </button>
+            <button type="button" class="toolbar-icon-btn" id="foliar-zoom-in-btn" title="Acercar" aria-label="Acercar" disabled>
+              <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M7 3.25V10.75M3.25 7H10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="toolbar-label-status">
+          <span class="toolbar-label-caption">Folio:</span>
+          <span class="toolbar-label-value" id="foliar-active-folio-label">—</span>
+        </div>
+      </div>
+
+      <div class="preview-canvas-area" id="foliar-canvas-area">
+        <div class="foliar-empty-stage" id="foliar-empty-state">
+          <div class="foliar-empty-head">
+            <p class="empty-title">Carga PDFs o imágenes para foliar</p>
+            <p class="empty-subtitle">
+              Sube el expediente completo o varios documentos para unirlos, rotular anexos e imprimir folios manuscritos únicos por página.
+            </p>
+            <button type="button" class="btn-secondary empty-upload-btn" id="foliar-empty-upload-btn">
+              Seleccionar archivos PDF o imágenes
+            </button>
+          </div>
+
+          <div class="foliar-sampler-card">
+            <div class="foliar-sampler-head">
+              <span class="section-label">Vista previa del trazo real</span>
+              <div class="foliar-sampler-controls">
+                <label class="foliar-inline-label" for="foliar-sample-num">Probar N°</label>
+                <input id="foliar-sample-num" class="input input-mono foliar-num-input" type="text" inputmode="numeric" maxlength="5" value="55" />
+                <button type="button" class="toolbar-btn foliar-seed-btn" id="foliar-randomize-btn">Nueva variación</button>
+              </div>
+            </div>
+            <div class="foliar-sampler-canvases">
+              <div class="foliar-paper-well">
+                <canvas id="foliar-sample-stroke" width="320" height="118"></canvas>
+                <span class="foliar-paper-caption">Los dígitos repetidos (55, 44, 33, 11) nunca son clones idénticos.</span>
+              </div>
+              <div class="foliar-paper-well">
+                <canvas id="foliar-sample-grid" width="360" height="136"></canvas>
+                <span class="foliar-paper-caption">Muestrario orgánico (0–9) según tinta seleccionada.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="preview-page-frame" id="foliar-page-frame" hidden>
+          <canvas id="foliar-preview-canvas"></canvas>
+        </div>
+      </div>
+    </main>
+
+    <aside class="panel-right" aria-label="Configuración y descarga del foliador">
+      <div class="right-top foliar-settings-scroll">
+        <div class="right-header">
+          <h2 class="panel-title">Configuración de foliación</h2>
+          <p class="panel-subtitle" id="foliar-summary">0 archivos · 0 páginas</p>
+        </div>
+
+        <div class="foliar-settings-body">
+          <div class="field">
+            <span>Sentido de numeración</span>
+            <div class="segmented" role="group" aria-label="Sentido de numeración">
+              <button type="button" class="seg-btn is-active" data-foliar-dir="reverse">Inverso (N → 1)</button>
+              <button type="button" class="seg-btn" data-foliar-dir="normal">Normal (1 → N)</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <span>Ubicación del folio</span>
+            <div class="foliar-pos-grid" role="group" aria-label="Ubicación del folio">
+              <button type="button" class="corner-btn is-active" data-foliar-pos="bottom-right">Inf. der.</button>
+              <button type="button" class="corner-btn" data-foliar-pos="bottom-center">Inf. centro</button>
+              <button type="button" class="corner-btn" data-foliar-pos="top-right">Sup. der.</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <span>Tinta de bolígrafo</span>
+            <div class="foliar-ink-grid" role="group" aria-label="Color de tinta de bolígrafo">
+              <button type="button" class="foliar-ink-btn is-active" data-foliar-ink="indigo">
+                <span class="foliar-ink-dot" style="background:#26247c" aria-hidden="true"></span>
+                <span>BIC Índigo</span>
+              </button>
+              <button type="button" class="foliar-ink-btn" data-foliar-ink="royal">
+                <span class="foliar-ink-dot" style="background:#1c3ba8" aria-hidden="true"></span>
+                <span>Azul</span>
+              </button>
+              <button type="button" class="foliar-ink-btn" data-foliar-ink="black">
+                <span class="foliar-ink-dot" style="background:#1c1c1e" aria-hidden="true"></span>
+                <span>Negro</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="foliar-two-cols">
+            <div class="field">
+              <label for="foliar-size-input">Tamaño (pt)</label>
+              <input id="foliar-size-input" class="input input-mono" type="number" min="16" max="54" value="30" />
+            </div>
+            <div class="field">
+              <label for="foliar-start-input">Folio base</label>
+              <input id="foliar-start-input" class="input input-mono" type="number" min="1" max="99999" value="1" />
+            </div>
+          </div>
+
+          <div class="foliar-mini-card">
+            <div class="foliar-mini-head">
+              <span class="section-label">Trazo en vivo</span>
+              <div class="foliar-mini-actions">
+                <input id="foliar-mini-num" class="input input-mono foliar-mini-num" type="text" inputmode="numeric" maxlength="5" value="55" aria-label="Número de muestra" />
+                <button type="button" class="text-btn" id="foliar-mini-randomize-btn">Variar</button>
+              </div>
+            </div>
+            <div class="foliar-mini-well">
+              <canvas id="foliar-mini-canvas" width="220" height="68"></canvas>
+            </div>
+          </div>
+
+          <div class="foliar-switches-block">
+            <label class="switch-row switch-row-compact" for="foliar-reverse-print-input" title="Imprime desde la última página hacia la primera para bandeja de salida ordenada.">
+              <span class="switch-text">Orden inverso para impresora</span>
+              <span class="ios-switch">
+                <input id="foliar-reverse-print-input" type="checkbox" checked />
+                <span class="ios-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+
+            <label class="switch-row switch-row-compact" for="foliar-smart-pos-input" title="Analiza píxeles en la zona de destino para ubicar el folio sin pisar sellos ni textos.">
+              <span class="switch-text">Detectar espacio libre</span>
+              <span class="ios-switch">
+                <input id="foliar-smart-pos-input" type="checkbox" checked />
+                <span class="ios-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+
+            <label class="switch-row switch-row-compact" for="foliar-white-bg-input" title="Coloca un respaldo claro suave bajo el trazo para evitar interferencia de bordes o fondos.">
+              <span class="switch-text">Fondo limpio bajo el número</span>
+              <span class="ios-switch">
+                <input id="foliar-white-bg-input" type="checkbox" checked />
+                <span class="ios-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+
+            <label class="switch-row switch-row-compact" for="foliar-normalize-a4-input" title="Gira 90° en sentido antihorario las páginas horizontales y las encuadra en A4 vertical con margen inferior.">
+              <span class="switch-text">Rotar horizontales a A4</span>
+              <span class="ios-switch">
+                <input id="foliar-normalize-a4-input" type="checkbox" />
+                <span class="ios-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="right-footer">
+        <div class="field">
+          <label for="foliar-output-filename">Nombre del archivo final</label>
+          <input
+            id="foliar-output-filename"
+            class="input input-mono"
+            type="text"
+            value="Expediente_Foliado.pdf"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+
+        <button type="button" class="btn-primary" id="foliar-download-btn" disabled>
+          Generar y descargar PDF foliado
+        </button>
+
+        <p class="footer-note" id="foliar-footer-note">
+          Variación orgánica dígito a dígito · 100 % local.
+        </p>
+      </div>
+    </aside>
+  </div>
+
   <!-- MODAL PARA CREAR FIRMA (DIBUJAR / ESCRIBIR / IMAGEN) -->
   <div class="modal-backdrop" id="editor-sign-modal" hidden role="dialog" aria-modal="true" aria-labelledby="sign-modal-title">
     <div class="modal-sheet modal-sheet-sign">
@@ -988,9 +1303,10 @@
     </div>
   </div>
 
-  <script src="app.js?v=202611291215"></script>
-  <script src="merge.js?v=202611291215"></script>
-  <script src="font-engine.js?v=202611291215"></script>
-  <script src="editor.js?v=202611291215"></script>
+  <script src="app.js?v=202611291300"></script>
+  <script src="merge.js?v=202611291300"></script>
+  <script src="foliador.js?v=202611291300"></script>
+  <script src="font-engine.js?v=202611291300"></script>
+  <script src="editor.js?v=202611291300"></script>
 </body>
 </html>
