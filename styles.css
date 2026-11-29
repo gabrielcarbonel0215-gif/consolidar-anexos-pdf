@@ -2692,10 +2692,6 @@ body {
 }
 
 @media (max-width: 1340px) {
-  .toolbar-page-meta {
-    display: none;
-  }
-
   .editor-topbar {
     padding: 0 10px;
     gap: 6px;
