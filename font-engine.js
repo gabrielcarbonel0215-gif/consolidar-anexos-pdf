@@ -409,19 +409,55 @@
   }
 
   /**
+   * Extrae descriptores binarios reales de fontObj.data con fontkit cuando pdf.js expone el buffer.
+   */
+  function inspectFontBinaryMeta(fontObj) {
+    if (!fontObj?.data || !window.fontkit?.create) return null;
+    try {
+      const buf = fontObj.data instanceof Uint8Array ? fontObj.data : new Uint8Array(fontObj.data);
+      if (buf.byteLength < 32) return null;
+      const fk = window.fontkit.create(buf);
+      const weightClass = Number(fk['OS/2']?.usWeightClass) || 0;
+      const fsSel = Number(fk['OS/2']?.fsSelection) || 0;
+      const macStyle = Number(fk.head?.macStyle) || 0;
+      const names = [fk.postscriptName, fk.fullName, fk.familyName, fk.subfamilyName].filter(Boolean).join(' ');
+      return {
+        names,
+        isBold: weightClass >= 600 || Boolean(fsSel & 32) || Boolean(macStyle & 1),
+        isRegular: weightClass > 0 && weightClass <= 450 && !(fsSel & 32) && !(macStyle & 1),
+        isItalic: Boolean(fsSel & 1) || Boolean(macStyle & 2) || Number(fk.italicAngle || 0) !== 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Mapea el nombre interno de una fuente PDF (p. ej. BCDEEE+Calibri-BoldItalic,
-   * TimesNewRomanPS-BoldMT, ArialMT) al catálogo local + metadatos detectados.
+   * TimesNewRomanPS-BoldMT, ArialMT) al catálogo local + metadatos profundos de commonObjs.
    */
   function classifyPdfFont(rawName, fontObj, styleObj, matrix) {
-    const candidate = fontObj?.name || rawName || '';
-    const clean = candidate.replace(/^[A-Z]{6}\+/, '').replace(/^\/+/, '').trim();
+    const binMeta = inspectFontBinaryMeta(fontObj);
+    const sysCss = fontObj?.systemFontInfo?.css || '';
+    const cssFam = fontObj?.cssFontInfo?.fontFamily || '';
+    const cssWeight = Number(fontObj?.cssFontInfo?.weight) || 0;
+    const cssStyle = String(fontObj?.cssFontInfo?.style || '').toLowerCase();
+
+    const candidate = [fontObj?.name, binMeta?.names, cssFam, sysCss, rawName].find((s) => s && !/^g_d\d+_f\d+$/i.test(String(s).trim())) || fontObj?.name || rawName || '';
+    const clean = String(candidate).replace(/^[A-Z]{6}\+/, '').replace(/^\/+/, '').trim();
+    const descriptorBlob = [clean, binMeta?.names || '', cssFam, sysCss, fontObj?.loadedName || ''].join(' ');
     const low = clean.toLowerCase();
 
-    const bold =
+    const boldRe = /(bold|black|heavy|extrabold|ultrabold|demibold|semibold|demi|[-_,]bd\b|\bbd\b|[-_,]b\b|[-_,](600|700|800|900)\b|bolditalic|boldoblique)/i;
+    const regRe = /(regular|normal|book|roman|light|thin|[-_,]rg\b|[-_,](300|400)\b)/i;
+    const explicitBold =
       Boolean(fontObj?.bold || fontObj?.black) ||
-      /(bold|black|heavy|extrabold|ultrabold|demibold|semibold|demi|medium|[-_,]bd\b|\bbd\b|[-_,]b\b|[-_,](700|800|900)\b|bolditalic|boldoblique)/i.test(
-        clean
-      );
+      Boolean(binMeta?.isBold) ||
+      cssWeight >= 600 ||
+      boldRe.test(descriptorBlob);
+    const explicitRegular =
+      !explicitBold && (Boolean(binMeta?.isRegular) || (cssWeight > 0 && cssWeight <= 450) || regRe.test(clean));
+    const bold = explicitBold;
 
     let hasSkew = false;
     if (Array.isArray(matrix) && matrix.length >= 4) {
@@ -435,8 +471,11 @@
 
     const italic =
       Boolean(fontObj?.italic) ||
+      Boolean(binMeta?.isItalic) ||
+      cssStyle.includes('italic') ||
+      cssStyle.includes('oblique') ||
       hasSkew ||
-      /(italic|oblique|slant|cursiv|[-_,]it\b|\bit\b|[-_,]i\b|boldit|boldob|obli)/i.test(clean);
+      /(italic|oblique|slant|cursiv|[-_,]it\b|\bit\b|[-_,]i\b|boldit|boldob|obli)/i.test(descriptorBlob);
 
     // Normalizar solo caracteres alfanuméricos para buscar regla de familia exacta
     const familyToken = clean
@@ -452,7 +491,7 @@
     let fontFamily = null;
     let exactMatch = false;
     for (const rule of PDF_NAME_RULES) {
-      if (rule.re.test(familyToken) || rule.re.test(low)) {
+      if (rule.re.test(familyToken) || rule.re.test(descriptorBlob.toLowerCase())) {
         fontFamily = rule.id;
         exactMatch = true;
         break;
@@ -464,13 +503,13 @@
       if (
         fontObj?.isMonospace ||
         styleObj?.fontFamily === 'monospace' ||
-        /(mono|code|typewriter|fixed|console|terminal)/i.test(low)
+        /(mono|code|typewriter|fixed|console|terminal)/i.test(descriptorBlob)
       ) {
         fontFamily = 'liberation-mono';
       } else if (
         fontObj?.isSerifFont ||
         styleObj?.fontFamily === 'serif' ||
-        /(serif|roman|antiqua|body|book|school|century|didot|bodoni|cambria|garamond|georgia)/i.test(low)
+        /(serif|roman|antiqua|body|book|school|century|didot|bodoni|cambria|garamond|georgia)/i.test(descriptorBlob)
       ) {
         fontFamily = 'liberation-serif';
       } else {
@@ -492,7 +531,7 @@
       .replace(/[-_]+/g, ' ')
       .trim();
 
-    if (!detectedFontName || /^g d\d+/i.test(detectedFontName)) {
+    if (!detectedFontName || /^g d\d+/i.test(detectedFontName) || /^g_d\d+_f\d+/i.test(detectedFontName)) {
       detectedFontName = famInfo.label;
     }
 
@@ -500,6 +539,8 @@
       fontFamily,
       bold,
       italic,
+      explicitBold,
+      explicitRegular,
       exactMatch,
       detectedFontName,
       rawFontName: clean,

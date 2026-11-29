@@ -2382,15 +2382,16 @@ body {
   z-index: 5;
   box-sizing: border-box;
   margin: 0;
-  padding: 2px 3px;
-  border: 1.5px solid #1c1c1e;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.94);
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  outline: 1px dashed rgba(37, 99, 235, 0.72);
+  outline-offset: 1px;
+  background: transparent;
   color: #1c1c1e;
   resize: none;
-  outline: none;
   overflow: hidden;
-  line-height: 1.25;
+  line-height: 1.08;
 }
 
 .editor-inline-textarea[hidden] {
