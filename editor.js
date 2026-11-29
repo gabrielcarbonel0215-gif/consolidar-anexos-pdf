@@ -62,6 +62,11 @@
     pendingStampData: null,
     zoomMode: 'fit',
     zoomScale: 1,
+    cleanSnapshot: null,
+    zoomMenuOpen: false,
+    spacePressed: false,
+    panState: null,
+    zoomRenderTimer: null,
     cachedPageRender: null,
     textRunsCache: new Map(), // key -> [{ x, y, w, h, fontSize, text, ... }]
     pageVectorCache: new Map(), // key -> { horizLines, vertLines, textOps, allTextColors }
@@ -99,8 +104,17 @@
     imageInput: document.getElementById('editor-image-input'),
     searchToggleBtn: document.getElementById('editor-search-toggle-btn'),
     addFileBtn: document.getElementById('editor-add-file-btn'),
+    clearSep: document.getElementById('editor-clear-sep'),
     clearDocBtn: document.getElementById('editor-clear-doc-btn'),
+
+    navPrevBtn: document.getElementById('editor-nav-prev'),
+    navLabel: document.getElementById('editor-nav-label'),
+    navNextBtn: document.getElementById('editor-nav-next'),
     zoomOutBtn: document.getElementById('editor-zoom-out-btn'),
+    zoomPctBtn: document.getElementById('editor-zoom-pct-btn'),
+    zoomMenuWrap: document.getElementById('editor-zoom-menu-wrap'),
+    zoomMenu: document.getElementById('editor-zoom-menu'),
+    zoomPresetItems: Array.from(document.querySelectorAll('#editor-zoom-menu [data-zoom-preset]')),
     zoomFitBtn: document.getElementById('editor-zoom-fit-btn'),
     zoomInBtn: document.getElementById('editor-zoom-in-btn'),
 
@@ -115,7 +129,6 @@
     pageIndicator: document.getElementById('editor-page-indicator'),
     pageRotLeftBtn: document.getElementById('editor-page-rot-left'),
     pageRotRightBtn: document.getElementById('editor-page-rot-right'),
-    pageInsertBlankBtn: document.getElementById('editor-page-insert-blank'),
     pageDupBtn: document.getElementById('editor-page-dup'),
     pageDelBtn: document.getElementById('editor-page-del'),
     canvasWrap: document.getElementById('editor-canvas-wrap'),
@@ -214,6 +227,29 @@
     };
   }
 
+  function serializePagesState() {
+    return JSON.stringify(editorState.pages);
+  }
+
+  function markEditorClean() {
+    editorState.cleanSnapshot = editorState.pages.length ? serializePagesState() : null;
+  }
+
+  function hasUnsavedChanges() {
+    if (!editorState.pages.length) return false;
+    if (editorState.cleanSnapshot === null) {
+      return editorState.pages.some((p) => p.items.length > 0);
+    }
+    return serializePagesState() !== editorState.cleanSnapshot;
+  }
+
+  function confirmDiscardIfDirty(message) {
+    if (!hasUnsavedChanges()) return true;
+    return window.confirm(
+      message || 'Tienes cambios sin descargar en Editar PDF. ¿Deseas salir sin exportar?'
+    );
+  }
+
   function pushHistorySnapshot() {
     const snapshot = JSON.stringify({
       pages: editorState.pages,
@@ -259,15 +295,152 @@
     els.redoBtn.disabled = editorState.redoStack.length === 0;
   }
 
+  function closeZoomMenu() {
+    editorState.zoomMenuOpen = false;
+    if (els.zoomMenu) els.zoomMenu.hidden = true;
+    if (els.zoomPctBtn) els.zoomPctBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function computeScaleForMode(mode, dims) {
+    const availW = Math.max(240, els.canvasWrap.clientWidth - 56);
+    const availH = Math.max(220, els.canvasWrap.clientHeight - 84);
+    if (mode === 'fit-width') {
+      return Math.max(0.25, Math.min(availW / dims.width, 2.5));
+    }
+    if (mode === 'fit') {
+      return Math.max(0.25, Math.min(availW / dims.width, availH / dims.height, 2.0));
+    }
+    return Math.max(0.25, Math.min(3.0, editorState.zoomScale));
+  }
+
   function syncZoomReadout() {
-    if (!editorState.pages.length || !getActivePage()) {
-      els.zoomFitBtn.textContent = 'Ajustar';
-      els.zoomFitBtn.title = 'Ajustar al lienzo';
+    const page = getActivePage();
+    const hasDoc = editorState.pages.length > 0 && page;
+    if (!hasDoc) {
+      els.zoomPctBtn.textContent = '100%';
+      els.zoomPctBtn.disabled = true;
+      els.zoomFitBtn.disabled = true;
+      els.navLabel.textContent = '0 / 0';
+      els.navPrevBtn.disabled = true;
+      els.navNextBtn.disabled = true;
+      closeZoomMenu();
       return;
     }
+
+    const idx = getActivePageIndex();
+    const total = editorState.pages.length;
     const pct = Math.round(editorState.zoomScale * 100);
-    els.zoomFitBtn.textContent = editorState.zoomMode === 'fit' ? `Ajustar (${pct}%)` : `${pct}%`;
-    els.zoomFitBtn.title = 'Clic para ajustar página completa al lienzo';
+    els.zoomPctBtn.textContent = `${pct}%`;
+    els.zoomPctBtn.disabled = false;
+    els.zoomFitBtn.disabled = false;
+    els.navLabel.textContent = `${idx + 1} / ${total}`;
+    els.navPrevBtn.disabled = idx <= 0;
+    els.navNextBtn.disabled = idx >= total - 1;
+
+    els.zoomPresetItems.forEach((btn) => {
+      const p = btn.dataset.zoomPreset;
+      let active = false;
+      if (p === 'fit-width') active = editorState.zoomMode === 'fit-width';
+      else if (p === 'fit-page') active = editorState.zoomMode === 'fit';
+      else if (editorState.zoomMode === 'manual') {
+        active = Math.abs(editorState.zoomScale - Number(p)) < 0.015;
+      }
+      btn.classList.toggle('is-active', active);
+    });
+  }
+
+  function applyZoomChange({ mode, scale, anchorClient = null, debounceCrisp = false }) {
+    const page = getActivePage();
+    if (!page || els.canvasShell.hidden) return;
+    const dims = getPageVisualDims(page);
+    const prevScale = editorState.zoomScale || 1;
+    const nextMode = mode || 'manual';
+    const nextScale =
+      nextMode === 'manual'
+        ? Math.max(0.25, Math.min(3.0, Number((scale ?? prevScale).toFixed(4))))
+        : computeScaleForMode(nextMode, dims);
+
+    const wrapRect = els.canvasWrap.getBoundingClientRect();
+    const sheetRect = els.sheet.getBoundingClientRect();
+    const hasAnchor = anchorClient && Number.isFinite(anchorClient.x) && Number.isFinite(anchorClient.y);
+    const vx = hasAnchor ? anchorClient.x - wrapRect.left : els.canvasWrap.clientWidth / 2;
+    const vy = hasAnchor ? anchorClient.y - wrapRect.top : els.canvasWrap.clientHeight / 2;
+    const pdfX =
+      sheetRect.width > 0
+        ? ((wrapRect.left + vx - sheetRect.left) / sheetRect.width) * dims.width
+        : dims.width / 2;
+    const pdfY =
+      sheetRect.height > 0
+        ? ((wrapRect.top + vy - sheetRect.top) / sheetRect.height) * dims.height
+        : dims.height / 2;
+
+    editorState.zoomMode = nextMode;
+    editorState.zoomScale = nextScale;
+
+    const widthCss = dims.width * nextScale;
+    const heightCss = dims.height * nextScale;
+    els.sheet.style.width = `${widthCss}px`;
+    els.sheet.style.height = `${heightCss}px`;
+    els.pdfCanvas.style.width = `${widthCss}px`;
+    els.pdfCanvas.style.height = `${heightCss}px`;
+    els.overlayCanvas.style.width = `${widthCss}px`;
+    els.overlayCanvas.style.height = `${heightCss}px`;
+
+    const newWrapRect = els.canvasWrap.getBoundingClientRect();
+    const newSheetRect = els.sheet.getBoundingClientRect();
+    els.canvasWrap.scrollLeft += newSheetRect.left - newWrapRect.left + pdfX * nextScale - vx;
+    els.canvasWrap.scrollTop += newSheetRect.top - newWrapRect.top + pdfY * nextScale - vy;
+
+    syncZoomReadout();
+
+    if (editorState.editingTextId && editorState.activeInlineMeta && !els.inlineTextarea.hidden) {
+      const meta = editorState.activeInlineMeta;
+      els.inlineTextarea.style.fontSize = `${meta.item.fontSize * nextScale}px`;
+      els.inlineTextarea.style.letterSpacing = meta.item.letterSpacing
+        ? `${(meta.item.letterSpacing * nextScale).toFixed(2)}px`
+        : 'normal';
+      syncInlineTextareaBox(els.inlineTextarea, meta.item, { scale: nextScale }, meta.metricsFont);
+    }
+
+    if (debounceCrisp) {
+      window.clearTimeout(editorState.zoomRenderTimer);
+      editorState.zoomRenderTimer = window.setTimeout(() => {
+        editorState.zoomRenderTimer = null;
+        editorState.cachedPageRender = null;
+        renderActivePdfPage();
+      }, 95);
+      return;
+    }
+
+    window.clearTimeout(editorState.zoomRenderTimer);
+    editorState.zoomRenderTimer = null;
+    editorState.cachedPageRender = null;
+    renderActivePdfPage();
+  }
+
+  function stepZoom(factor, anchorClient = null) {
+    if (!getActivePage()) return;
+    applyZoomChange({
+      mode: 'manual',
+      scale: editorState.zoomScale * factor,
+      anchorClient,
+      debounceCrisp: false,
+    });
+  }
+
+  function setZoomPreset(preset) {
+    if (!getActivePage()) return;
+    closeZoomMenu();
+    if (preset === 'fit-width') {
+      applyZoomChange({ mode: 'fit-width' });
+    } else if (preset === 'fit-page' || preset === 'fit') {
+      applyZoomChange({ mode: 'fit' });
+    } else {
+      const num = Number(preset);
+      if (Number.isFinite(num) && num >= 0.25 && num <= 3.0) {
+        applyZoomChange({ mode: 'manual', scale: num });
+      }
+    }
   }
 
   function wrapTextLines(text, maxWidthPt, fontSize, font) {
@@ -1846,10 +2019,13 @@
     editorState.pages = [blank];
     editorState.activePageId = blank.id;
     editorState.selectedItemId = null;
+    editorState.zoomMode = 'fit';
     editorState.cachedPageRender = null;
     editorState.historyStack = [];
     editorState.redoStack = [];
+    els.outputFilename.value = 'Documento_editado.pdf';
     pushHistorySnapshot();
+    markEditorClean();
     renderEditorAll();
   }
 
@@ -1890,14 +2066,21 @@
     editorState.activeMatchIndex = -1;
     editorState.historyStack = [];
     editorState.redoStack = [];
+    editorState.cleanSnapshot = null;
+    editorState.zoomMenuOpen = false;
+    editorState.spacePressed = false;
+    editorState.panState = null;
+    window.clearTimeout(editorState.zoomRenderTimer);
+    editorState.zoomRenderTimer = null;
     editorState.editingTextId = null;
     els.inlineTextarea.hidden = true;
     els.searchPanel.hidden = true;
     els.findInput.value = '';
     els.replaceInput.value = '';
     els.searchCount.textContent = '0 / 0';
-    els.outputFilename.value = 'Documento_Editado.pdf';
+    els.outputFilename.value = 'Documento_editado.pdf';
     els.footerNote.textContent = 'Todas las ediciones se exportan localmente sin pérdida vectorial.';
+    closeZoomMenu();
     renderEditorAll();
   }
 
@@ -1977,11 +2160,13 @@
         editorState.zoomMode = 'fit';
       }
       if (!hadPages && firstFileName) {
-        const stem = firstFileName.replace(/\.[^.]+$/, '');
-        els.outputFilename.value = `${stem}_Editado.pdf`;
+        const stem =
+          firstFileName.replace(/\.(pdf|jpe?g|png|webp)$/i, '').trim() || 'Documento';
+        els.outputFilename.value = `${stem}_editado.pdf`;
       }
       editorState.cachedPageRender = null;
       pushHistorySnapshot();
+      if (!hadPages) markEditorClean();
       renderEditorAll();
       if (!els.searchPanel.hidden && els.findInput.value.trim()) {
         runSearch();
@@ -2187,7 +2372,7 @@
     const idx = getActivePageIndex();
     const totalEdits = editorState.pages.reduce((sum, p) => sum + p.items.length, 0);
     els.docMeta.textContent = `${editorState.pages.length} ${editorState.pages.length === 1 ? 'pág.' : 'págs.'}`;
-    els.pageIndicator.textContent = `Página ${idx + 1} de ${editorState.pages.length}`;
+    els.pageIndicator.textContent = `Página ${idx + 1}`;
     els.exportSummary.textContent = `${editorState.pages.length} ${editorState.pages.length === 1 ? 'página' : 'págs.'} · ${totalEdits} ${totalEdits === 1 ? 'edición' : 'ediciones'}`;
     els.pageDelBtn.disabled = editorState.pages.length <= 1;
     syncZoomReadout();
@@ -2294,6 +2479,7 @@
     els.empty.hidden = Boolean(hasPages);
     els.canvasShell.hidden = !hasPages;
     els.clearDocBtn.hidden = !hasPages;
+    if (els.clearSep) els.clearSep.hidden = !hasPages;
     els.searchToggleBtn.disabled = !hasPages;
     els.zoomOutBtn.disabled = !hasPages;
     els.zoomFitBtn.disabled = !hasPages;
@@ -2309,10 +2495,8 @@
     const dims = getPageVisualDims(page);
 
     let cssScale = editorState.zoomScale;
-    if (editorState.zoomMode === 'fit') {
-      const availW = Math.max(260, els.canvasWrap.clientWidth - 56);
-      const availH = Math.max(260, els.canvasWrap.clientHeight - 40);
-      cssScale = Math.min(availW / dims.width, availH / dims.height, 2.0);
+    if (editorState.zoomMode === 'fit' || editorState.zoomMode === 'fit-width') {
+      cssScale = computeScaleForMode(editorState.zoomMode, dims);
       editorState.zoomScale = cssScale;
     }
     syncZoomReadout();
@@ -2375,6 +2559,15 @@
 
     await renderOverlayCanvas();
     await renderInteractionHandles();
+
+    if (editorState.editingTextId && editorState.activeInlineMeta && !els.inlineTextarea.hidden) {
+      const meta = editorState.activeInlineMeta;
+      els.inlineTextarea.style.fontSize = `${meta.item.fontSize * cached.scale}px`;
+      els.inlineTextarea.style.letterSpacing = meta.item.letterSpacing
+        ? `${(meta.item.letterSpacing * cached.scale).toFixed(2)}px`
+        : 'normal';
+      syncInlineTextareaBox(els.inlineTextarea, meta.item, cached, meta.metricsFont);
+    }
   }
 
   function getArrowHeadPoints(x1, y1, x2, y2, headLen) {
@@ -2950,12 +3143,13 @@
 
   function canvasCoordsFromEvent(e) {
     const rect = els.interactionLayer.getBoundingClientRect();
-    const scale = editorState.cachedPageRender?.scale || 1;
-    const x = (e.clientX - rect.left) / scale;
-    const y = (e.clientY - rect.top) / scale;
+    const visualW = editorState.cachedPageRender?.visualW || 1;
+    const visualH = editorState.cachedPageRender?.visualH || 1;
+    const x = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * visualW : 0;
+    const y = rect.height > 0 ? ((e.clientY - rect.top) / rect.height) * visualH : 0;
     return {
-      x: Math.max(0, Math.min(editorState.cachedPageRender.visualW, x)),
-      y: Math.max(0, Math.min(editorState.cachedPageRender.visualH, y)),
+      x: Math.max(0, Math.min(visualW, x)),
+      y: Math.max(0, Math.min(visualH, y)),
     };
   }
 
@@ -3511,6 +3705,151 @@
     return sel;
   }
 
+  function describePageItem(item) {
+    if (item.kind === 'text') {
+      const raw = (item.text || '').trim().replace(/\s+/g, ' ');
+      return {
+        badge: item.fromDetectedRun ? 'Texto' : 'Añadido',
+        label: raw || '(texto vacío)',
+      };
+    }
+    if (item.kind === 'signature') return { badge: 'Firma', label: 'Firma aplicada' };
+    if (item.kind === 'image') return { badge: 'Imagen', label: item.label || 'Imagen o sello' };
+    if (item.kind === 'whiteout') return { badge: 'Cubrir', label: 'Zona blanqueada' };
+    if (item.kind === 'annotate' || item.kind === 'ink') {
+      const sub = item.subkind || item.kind;
+      const labels = {
+        highlight: 'Resaltado',
+        underline: 'Subrayado',
+        strike: 'Tachado',
+        ink: 'Trazo libre',
+        'ink-highlight': 'Marcador libre',
+      };
+      return { badge: 'Anotar', label: labels[sub] || 'Anotación' };
+    }
+    if (item.kind === 'shape') {
+      const labels = {
+        rect: 'Rectángulo',
+        circle: 'Círculo',
+        line: 'Línea',
+        arrow: 'Flecha',
+        check: 'Marca check',
+        cross: 'Marca equis',
+      };
+      return { badge: 'Forma', label: labels[item.subkind] || 'Forma' };
+    }
+    if (item.kind === 'link') {
+      return {
+        badge: 'Enlace',
+        label: item.linkType === 'page' ? `Ir a pág. ${item.target}` : item.target || 'Enlace URL',
+      };
+    }
+    return { badge: 'Edición', label: 'Elemento' };
+  }
+
+  function scrollItemIntoView(item) {
+    if (!item || !els.canvasWrap || !els.sheet) return;
+    const scale = editorState.zoomScale || 1;
+    const b = getItemBounds(item);
+    const wrap = els.canvasWrap;
+    const sheetX = els.sheet.offsetLeft + b.x * scale;
+    const sheetY = els.sheet.offsetTop + b.y * scale;
+    const itemW = Math.max(16, b.w * scale);
+    const itemH = Math.max(16, b.h * scale);
+    const targetLeft = Math.max(0, sheetX - (wrap.clientWidth - itemW) / 2);
+    const targetTop = Math.max(0, sheetY - (wrap.clientHeight - itemH) / 2);
+    wrap.scrollTo({ left: targetLeft, top: targetTop, behavior: 'smooth' });
+  }
+
+  function buildPageEditsSection(page, onMutate) {
+    const sec = document.createElement('section');
+    sec.className = 'inspector-section';
+
+    const header = document.createElement('div');
+    header.className = 'inspector-edits-header';
+    const title = document.createElement('span');
+    title.className = 'section-label';
+    title.textContent = `Ediciones en esta página (${page.items.length})`;
+    header.appendChild(title);
+    sec.appendChild(header);
+
+    if (page.items.length === 0) {
+      const guide = document.createElement('div');
+      guide.className = 'inspector-shortcuts';
+      const rows = [
+        ['Editar texto del PDF', 'Doble clic'],
+        ['Mover hoja (pan)', 'Espacio + arrastrar'],
+        ['Zoom en cursor', 'Ctrl + rueda'],
+        ['Deshacer cambio', 'Ctrl + Z'],
+      ];
+      for (const [desc, keyLabel] of rows) {
+        const row = document.createElement('div');
+        row.className = 'inspector-shortcut-row';
+        const span = document.createElement('span');
+        span.textContent = desc;
+        const kbd = document.createElement('kbd');
+        kbd.textContent = keyLabel;
+        row.appendChild(span);
+        row.appendChild(kbd);
+        guide.appendChild(row);
+      }
+      sec.appendChild(guide);
+      return sec;
+    }
+
+    const list = document.createElement('ul');
+    list.className = 'inspector-edits-list';
+    page.items.forEach((item) => {
+      const li = document.createElement('li');
+      li.className = 'inspector-edit-row';
+      const info = describePageItem(item);
+
+      const selBtn = document.createElement('button');
+      selBtn.type = 'button';
+      selBtn.className = 'inspector-edit-select';
+      selBtn.title = `Seleccionar: ${info.label}`;
+
+      const badge = document.createElement('span');
+      badge.className = 'inspector-edit-badge';
+      badge.textContent = info.badge;
+
+      const label = document.createElement('span');
+      label.className = 'inspector-edit-label';
+      label.textContent = info.label;
+
+      selBtn.appendChild(badge);
+      selBtn.appendChild(label);
+      selBtn.addEventListener('click', () => {
+        editorState.selectedItemId = item.id;
+        if (editorState.activeTool !== 'select') selectTool('select');
+        else {
+          renderInteractionHandles();
+          renderInspector();
+        }
+        scrollItemIntoView(item);
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'inspector-edit-del';
+      delBtn.title = 'Revertir o eliminar edición';
+      delBtn.setAttribute('aria-label', `Eliminar ${info.label}`);
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', () => {
+        page.items = page.items.filter((x) => x.id !== item.id);
+        if (editorState.selectedItemId === item.id) editorState.selectedItemId = null;
+        onMutate(true);
+      });
+
+      li.appendChild(selBtn);
+      li.appendChild(delBtn);
+      list.appendChild(li);
+    });
+
+    sec.appendChild(list);
+    return sec;
+  }
+
   function renderInspector() {
     els.inspector.innerHTML = '';
     const page = getActivePage();
@@ -3535,17 +3874,19 @@
     if (mode === 'select' && !sel) {
       const sec = document.createElement('section');
       sec.className = 'inspector-section';
-      sec.innerHTML = `<div class="settings-header"><span class="section-label">Herramienta de selección</span></div>
-        <p class="footer-note" style="text-align:left;margin:0">Haz clic sobre cualquier elemento para moverlo o cambiar su tamaño, o haz <b>doble clic</b> sobre cualquier texto del PDF para editarlo directamente.</p>`;
+      sec.innerHTML = `<div class="settings-header"><span class="section-label">Seleccionar y mover</span></div>
+        <p class="footer-note" style="text-align:left;margin:0">Haz clic sobre cualquier edición para ajustarla o <b>doble clic</b> sobre texto del PDF para editarlo.</p>`;
       els.inspector.appendChild(sec);
+      els.inspector.appendChild(buildPageEditsSection(page, refresh));
     }
 
     if (mode === 'edit-text' && !sel) {
       const sec = document.createElement('section');
       sec.className = 'inspector-section';
       sec.innerHTML = `<div class="settings-header"><span class="section-label">Editar texto existente</span></div>
-        <p class="footer-note" style="text-align:left;margin:0">Haz clic sobre cualquiera de los textos detectados en la hoja para reemplazarlo conservando su tipografía, tamaño, color, subrayado y fondo originales.</p>`;
+        <p class="footer-note" style="text-align:left;margin:0">Haz clic sobre el texto del PDF para editarlo conservando su tipografía, tamaño, color y fondo.</p>`;
       els.inspector.appendChild(sec);
+      els.inspector.appendChild(buildPageEditsSection(page, refresh));
     }
 
     if (mode === 'text') {
@@ -4160,6 +4501,8 @@
       row.appendChild(delBtn);
       actSec.appendChild(row);
       els.inspector.appendChild(actSec);
+    } else if (mode !== 'select' && mode !== 'edit-text' && page.items.length > 0) {
+      els.inspector.appendChild(buildPageEditsSection(page, refresh));
     }
   }
 
@@ -4900,15 +5243,18 @@
 
   async function downloadEditedPdf() {
     if (!editorState.pages.length || editorState.isExporting) return;
+    commitInlineTextIfAny();
     clearError();
     editorState.isExporting = true;
     els.downloadBtn.disabled = true;
     els.downloadBtn.textContent = 'Exportando PDF...';
 
     try {
+      await new Promise((r) => window.requestAnimationFrame(r));
       const pdfBytes = await buildEditedPdfBytes();
-      let filename = (els.outputFilename.value || '').trim() || 'Documento_Editado.pdf';
-      if (!filename.toLowerCase().endsWith('.pdf')) filename += '.pdf';
+      const rawName = (els.outputFilename.value || '').trim() || 'Documento_editado.pdf';
+      const stem = rawName.replace(/\.pdf$/i, '').trim() || 'Documento_editado';
+      const filename = `${stem}.pdf`;
 
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
@@ -4920,6 +5266,7 @@
       document.body.removeChild(a);
       window.setTimeout(() => URL.revokeObjectURL(url), 10000);
 
+      markEditorClean();
       els.footerNote.textContent = `Descargado: ${filename}`;
     } catch (err) {
       showError(`No se pudo exportar el PDF editado: ${err.message || 'error inesperado.'}`);
@@ -4950,7 +5297,10 @@
 
     els.emptyUploadBtn.addEventListener('click', () => els.fileInput.click());
     els.addFileBtn.addEventListener('click', () => els.fileInput.click());
-    els.clearDocBtn.addEventListener('click', clearDocument);
+    els.clearDocBtn.addEventListener('click', () => {
+      if (!confirmDiscardIfDirty('Tienes ediciones sin exportar. ¿Eliminar el documento actual?')) return;
+      clearDocument();
+    });
     els.startBlankBtn.addEventListener('click', resetDocumentWithBlank);
     els.addBlankBtn.addEventListener('click', () => insertBlankPageAfter(editorState.activePageId));
     els.dismissErrorBtn.addEventListener('click', clearError);
@@ -4964,32 +5314,108 @@
 
     els.pageRotLeftBtn.addEventListener('click', () => editorState.activePageId && rotatePageBy(editorState.activePageId, -90));
     els.pageRotRightBtn.addEventListener('click', () => editorState.activePageId && rotatePageBy(editorState.activePageId, 90));
-    els.pageInsertBlankBtn.addEventListener('click', () => insertBlankPageAfter(editorState.activePageId));
     els.pageDupBtn.addEventListener('click', () => editorState.activePageId && duplicatePage(editorState.activePageId));
     els.pageDelBtn.addEventListener('click', () => editorState.activePageId && deletePage(editorState.activePageId));
 
-    els.zoomOutBtn.addEventListener('click', () => {
-      if (!getActivePage()) return;
-      editorState.zoomMode = 'manual';
-      editorState.zoomScale = Math.max(0.25, Number((editorState.zoomScale / 1.2).toFixed(3)));
-      editorState.cachedPageRender = null;
-      renderActivePdfPage();
+    const goToPageDelta = (delta) => {
+      const idx = getActivePageIndex();
+      if (idx < 0) return;
+      const target = editorState.pages[idx + delta];
+      if (target) selectPage(target.id);
+    };
+
+    els.navPrevBtn.addEventListener('click', () => goToPageDelta(-1));
+    els.navNextBtn.addEventListener('click', () => goToPageDelta(1));
+
+    els.zoomOutBtn.addEventListener('click', () => stepZoom(1 / 1.18));
+    els.zoomInBtn.addEventListener('click', () => stepZoom(1.18));
+    els.zoomFitBtn.addEventListener('click', () => setZoomPreset('fit-page'));
+
+    els.zoomPctBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (els.zoomPctBtn.disabled) return;
+      editorState.zoomMenuOpen = !editorState.zoomMenuOpen;
+      els.zoomMenu.hidden = !editorState.zoomMenuOpen;
+      els.zoomPctBtn.setAttribute('aria-expanded', editorState.zoomMenuOpen ? 'true' : 'false');
     });
 
-    els.zoomInBtn.addEventListener('click', () => {
-      if (!getActivePage()) return;
-      editorState.zoomMode = 'manual';
-      editorState.zoomScale = Math.min(3.0, Number((editorState.zoomScale * 1.2).toFixed(3)));
-      editorState.cachedPageRender = null;
-      renderActivePdfPage();
+    els.zoomPresetItems.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setZoomPreset(btn.dataset.zoomPreset);
+      });
     });
 
-    els.zoomFitBtn.addEventListener('click', () => {
-      if (!getActivePage()) return;
-      editorState.zoomMode = 'fit';
-      editorState.cachedPageRender = null;
-      renderActivePdfPage();
+    document.addEventListener('pointerdown', (e) => {
+      if (editorState.zoomMenuOpen && els.zoomMenuWrap && !els.zoomMenuWrap.contains(e.target)) {
+        closeZoomMenu();
+      }
     });
+
+    // Zoom anclado al cursor (Ctrl/Cmd + rueda o pinch de trackpad)
+    els.canvasWrap.addEventListener(
+      'wheel',
+      (e) => {
+        if (!(e.ctrlKey || e.metaKey) || !getActivePage()) return;
+        e.preventDefault();
+        closeZoomMenu();
+        const delta = Math.max(-180, Math.min(180, e.deltaY));
+        const factor = Math.exp(-delta * 0.0026);
+        applyZoomChange({
+          mode: 'manual',
+          scale: editorState.zoomScale * factor,
+          anchorClient: { x: e.clientX, y: e.clientY },
+          debounceCrisp: true,
+        });
+      },
+      { passive: false }
+    );
+
+    // Panning con Espacio + arrastrar o botón central del ratón
+    const endCanvasPan = () => {
+      if (!editorState.panState) return;
+      editorState.panState = null;
+      els.canvasWrap.classList.remove('is-panning');
+    };
+
+    els.canvasWrap.addEventListener('mousedown', (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+
+    els.canvasWrap.addEventListener(
+      'pointerdown',
+      (e) => {
+        const isMiddle = e.button === 1;
+        const isSpaceDrag = e.button === 0 && editorState.spacePressed;
+        if (!isMiddle && !isSpaceDrag) return;
+        e.preventDefault();
+        e.stopPropagation();
+        editorState.panState = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          startLeft: els.canvasWrap.scrollLeft,
+          startTop: els.canvasWrap.scrollTop,
+        };
+        els.canvasWrap.classList.add('is-panning');
+        try {
+          els.canvasWrap.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignorar si no soporta capture
+        }
+      },
+      true
+    );
+
+    window.addEventListener('pointermove', (e) => {
+      const pan = editorState.panState;
+      if (!pan) return;
+      e.preventDefault();
+      els.canvasWrap.scrollLeft = pan.startLeft - (e.clientX - pan.startX);
+      els.canvasWrap.scrollTop = pan.startTop - (e.clientY - pan.startY);
+    });
+
+    window.addEventListener('pointerup', endCanvasPan);
+    window.addEventListener('pointercancel', endCanvasPan);
 
     els.interactionLayer.addEventListener('mousedown', (e) => {
       if (editorState.activeTool === 'edit-text' || editorState.activeTool === 'text') {
@@ -5148,12 +5574,24 @@
     window.addEventListener('keydown', (e) => {
       const editorEl = document.getElementById('editor-workspace');
       if (!editorEl || editorEl.hidden) return;
-      const inField = e.target.closest('input, textarea, select');
+      const targetEl =
+        e.target instanceof Element
+          ? e.target
+          : document.activeElement instanceof Element
+            ? document.activeElement
+            : null;
+      const inField = Boolean(targetEl && targetEl.closest('input, textarea, select'));
 
       if (e.key === 'Escape') {
-        if (!els.signModal.hidden) closeSignatureModal();
+        if (editorState.zoomMenuOpen) closeZoomMenu();
+        else if (!els.signModal.hidden) closeSignatureModal();
         else if (editorState.editingTextId) commitInlineTextIfAny();
-        else if (editorState.activeTool !== 'select') selectTool('select');
+        else if (!els.searchPanel.hidden) {
+          els.searchPanel.hidden = true;
+          editorState.searchMatches = [];
+          editorState.activeMatchIndex = -1;
+          renderInteractionHandles();
+        } else if (editorState.activeTool !== 'select') selectTool('select');
         else if (editorState.selectedItemId) {
           editorState.selectedItemId = null;
           renderInteractionHandles();
@@ -5161,6 +5599,58 @@
         }
         return;
       }
+
+      if (e.code === 'Space' && !inField && els.signModal.hidden) {
+        e.preventDefault();
+        if (document.activeElement instanceof HTMLButtonElement) {
+          document.activeElement.blur();
+        }
+        if (!editorState.spacePressed) {
+          editorState.spacePressed = true;
+          els.canvasWrap.classList.add('is-pan-ready');
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const keyLower = e.key.toLowerCase();
+        if (keyLower === 'f' && getActivePage()) {
+          e.preventDefault();
+          els.searchPanel.hidden = false;
+          els.findInput.focus();
+          els.findInput.select();
+          return;
+        }
+        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+          if (getActivePage()) {
+            e.preventDefault();
+            stepZoom(1.18);
+          }
+          return;
+        }
+        if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+          if (getActivePage()) {
+            e.preventDefault();
+            stepZoom(1 / 1.18);
+          }
+          return;
+        }
+        if (e.key === '0' || e.code === 'Numpad0') {
+          if (getActivePage()) {
+            e.preventDefault();
+            setZoomPreset('fit-page');
+          }
+          return;
+        }
+        if (e.key === '1' || e.code === 'Numpad1') {
+          if (getActivePage()) {
+            e.preventDefault();
+            setZoomPreset(1);
+          }
+          return;
+        }
+      }
+
       if (inField) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -5182,13 +5672,69 @@
           renderInspector();
           renderThumbsPanel();
         }
+      } else if (e.key === 'PageUp' && getActivePage()) {
+        e.preventDefault();
+        const idx = getActivePageIndex();
+        if (idx > 0) selectPage(editorState.pages[idx - 1].id);
+      } else if (e.key === 'PageDown' && getActivePage()) {
+        e.preventDefault();
+        const idx = getActivePageIndex();
+        if (idx >= 0 && idx < editorState.pages.length - 1) selectPage(editorState.pages[idx + 1].id);
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && els.signModal.hidden && getActivePage()) {
+        const toolShortcuts = {
+          v: 'select',
+          e: 'edit-text',
+          t: 'text',
+          s: 'sign',
+          i: 'image',
+          w: 'whiteout',
+          a: 'annotate',
+          f: 'shape',
+          l: 'link',
+        };
+        const mapped = toolShortcuts[e.key.toLowerCase()];
+        if (mapped) {
+          e.preventDefault();
+          selectTool(mapped);
+        }
+      }
+    });
+
+    const releaseSpacePan = () => {
+      if (editorState.spacePressed) {
+        editorState.spacePressed = false;
+        els.canvasWrap.classList.remove('is-pan-ready');
+      }
+      if (editorState.panState) {
+        editorState.panState = null;
+        els.canvasWrap.classList.remove('is-panning');
+      }
+    };
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') releaseSpacePan();
+    });
+    window.addEventListener('blur', releaseSpacePan);
+
+    window.addEventListener('beforeunload', (e) => {
+      const editorEl = document.getElementById('editor-workspace');
+      if (editorEl && !editorEl.hidden && hasUnsavedChanges()) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     });
 
     let resizeTimer = null;
     window.addEventListener('resize', () => {
       const editorEl = document.getElementById('editor-workspace');
-      if (!editorEl || editorEl.hidden || editorState.zoomMode !== 'fit' || !getActivePage()) return;
+      if (
+        !editorEl ||
+        editorEl.hidden ||
+        (editorState.zoomMode !== 'fit' && editorState.zoomMode !== 'fit-width') ||
+        !getActivePage()
+      ) {
+        return;
+      }
       window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
         editorState.cachedPageRender = null;
@@ -5208,6 +5754,11 @@
     },
     getState: () => editorState,
     clearDocument,
+    importFiles: importFilesToEditor,
+    confirmLeaveIfDirty: confirmDiscardIfDirty,
+    hasUnsavedChanges,
+    setZoomPreset,
+    stepZoom,
     analyzeRunAesthetics,
     findNearestNeighborStyle,
     samplePerimeterBackground,
