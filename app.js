@@ -41,10 +41,13 @@
     launcherScreen: document.getElementById('launcher-screen'),
     workspace: document.getElementById('workspace'),
     mergeWorkspace: document.getElementById('merge-workspace'),
+    editorWorkspace: document.getElementById('editor-workspace'),
     openAnexosBtn: document.getElementById('open-anexos-btn'),
     openUnirBtn: document.getElementById('open-unir-btn'),
+    openEditorBtn: document.getElementById('open-editor-btn'),
     backToHomeBtn: document.getElementById('back-to-home-btn'),
     mergeBackBtn: document.getElementById('merge-back-btn'),
+    editorBackBtn: document.getElementById('editor-back-btn'),
 
     dropzone: document.getElementById('dropzone'),
     fileInput: document.getElementById('file-input'),
@@ -1286,23 +1289,28 @@
   function showScreen(screenName, updateHistory = true) {
     const isAnexos = screenName === 'anexos';
     const isUnir = screenName === 'unir';
-    const isHome = !isAnexos && !isUnir;
+    const isEditor = screenName === 'editor';
+    const isHome = !isAnexos && !isUnir && !isEditor;
 
     els.launcherScreen.hidden = !isHome;
     els.workspace.hidden = !isAnexos;
     if (els.mergeWorkspace) {
       els.mergeWorkspace.hidden = !isUnir;
     }
+    if (els.editorWorkspace) {
+      els.editorWorkspace.hidden = !isEditor;
+    }
 
     if (updateHistory) {
       let targetUrl = window.location.pathname + window.location.search;
       if (isAnexos) targetUrl = '#anexos';
       else if (isUnir) targetUrl = '#unir';
+      else if (isEditor) targetUrl = '#editar';
 
       if (window.history && typeof window.history.pushState === 'function') {
         window.history.pushState({ screen: screenName }, '', targetUrl);
       } else {
-        window.location.hash = isAnexos ? '#anexos' : isUnir ? '#unir' : '';
+        window.location.hash = isAnexos ? '#anexos' : isUnir ? '#unir' : isEditor ? '#editar' : '';
       }
     }
 
@@ -1312,11 +1320,15 @@
         renderPreview();
       });
     }
+    if (isEditor && window.__EditorPdfApp && typeof window.__EditorPdfApp.onEnterScreen === 'function') {
+      window.requestAnimationFrame(() => window.__EditorPdfApp.onEnterScreen());
+    }
   }
 
   function getScreenFromHash() {
     if (window.location.hash === '#anexos') return 'anexos';
     if (window.location.hash === '#unir') return 'unir';
+    if (window.location.hash === '#editar') return 'editor';
     return 'home';
   }
 
@@ -1325,9 +1337,15 @@
     if (els.openUnirBtn) {
       els.openUnirBtn.addEventListener('click', () => showScreen('unir', true));
     }
+    if (els.openEditorBtn) {
+      els.openEditorBtn.addEventListener('click', () => showScreen('editor', true));
+    }
     els.backToHomeBtn.addEventListener('click', () => showScreen('home', true));
     if (els.mergeBackBtn) {
       els.mergeBackBtn.addEventListener('click', () => showScreen('home', true));
+    }
+    if (els.editorBackBtn) {
+      els.editorBackBtn.addEventListener('click', () => showScreen('home', true));
     }
 
     window.addEventListener('popstate', () => {
@@ -1494,13 +1512,15 @@
     });
   }
 
-  // Utilidades compartidas entre módulos (Anexos PDF y Unir PDF)
+  // Utilidades compartidas entre módulos (Anexos PDF, Unir PDF y Editar PDF)
   window.__PdfShared = {
     A4_WIDTH_PT,
     A4_HEIGHT_PT,
     generateId,
     clampNumber,
     formatPageRange,
+    hexToRgbTuple,
+    sanitizeWinAnsiText,
     getEffectivePageBox,
     normalizeRotation,
     visualToPdfPoint,

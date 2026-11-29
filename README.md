@@ -1,6 +1,6 @@
-# Documentos PDF — Rotulador de Anexos y Unir PDF
+# Documentos PDF — Anexos, Unir y Editar PDF
 
-Aplicación web estática (HTML, CSS y JavaScript puro, sin paso de compilación) con pantalla de inicio estilo Polaroid y dos herramientas 100 % locales en el navegador mediante `pdf-lib` y `pdf.js`. Ningún archivo se envía a servidores externos.
+Aplicación web estática (HTML, CSS y JavaScript puro, sin paso de compilación) con pantalla de inicio estilo Polaroid y tres herramientas 100 % locales en el navegador mediante `pdf-lib` y `pdf.js`. Ningún archivo se envía a servidores externos.
 
 ## Herramientas incluidas
 
@@ -16,10 +16,17 @@ Aplicación web estática (HTML, CSS y JavaScript puro, sin paso de compilación
 - **Rotación y selección de páginas**: Giro de `90°` por archivo y modal multipágina para inspeccionar todas las páginas, activar/desactivar páginas individuales o escribir rangos (`1-3, 5`).
 - **Exportación avanzada 100 % local**: Nombre de archivo editable (`Documento_Unido.pdf`), opción para uniformar páginas heterogéneas a formato A4 y numeración automática al pie.
 
+### 3. Editar PDF
+- **Edición y añadido de texto**: Clic en el lienzo para insertar texto o clic sobre líneas existentes del PDF para editarlas/reemplazarlas con cobertura blanca opaca opcional, tipografía (`Helvetica`, `Times`, `Courier`), negrita, cursiva, tamaño y color.
+- **Firmas, imágenes y sellos**: Modal multipestaña para **Dibujar** firma, **Escribir** firma tipográfica o **Subir imagen**, además de sellos rápidos (`APROBADO`, `BORRADOR`, `REVISADO` o personalizado con fecha).
+- **Anotaciones, formas, blanqueado y enlaces**: `Resaltar`, `Subrayar`, `Tachar`, `Lápiz`, `Marcador`, `Rectángulo`, `Elipse`, `Línea`, `Flecha`, marcas `✓`/`✕`, `Blanquear` opaco y enlaces reales (`/Link` a URL, correo o página).
+- **Buscar y reemplazar + gestión de páginas**: Búsqueda en todas las páginas, reemplazo unitario o masivo, `Deshacer`/`Rehacer` (`Ctrl+Z`/`Ctrl+Y`), rotación `±90°`, insertar página en blanco, duplicar, reordenar y eliminar páginas.
+
 ## Estructura del proyecto
 
-- `index.html` — Pantalla inicial Polaroid, espacios de trabajo y carga vía CDN de `pdf-lib` y `pdf.js`.
+- `index.html` — Pantalla inicial Polaroid con las 3 tarjetas, espacios de trabajo y carga vía CDN de `pdf-lib` y `pdf.js`.
 - `styles.css` — Estilos minimalistas estilo iOS/Apple.
 - `app.js` — Navegación, utilidades PDF compartidas y herramienta **Anexos PDF**.
-- `merge.js` — Lógica completa de **Unir PDF** (miniaturas, modal multipágina, rangos, rotación y unión).
+- `merge.js` — Lógica completa de **Unir PDF**.
+- `editor.js` — Lógica completa de **Editar PDF**.
 - `README.md` — Documentación del proyecto.

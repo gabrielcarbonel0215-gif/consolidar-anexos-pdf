@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Rotulador y Consolidador de Anexos PDF</title>
+  <title>Documentos PDF — Anexos, Unir y Editar PDF</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=202611290235" />
+  <link rel="stylesheet" href="styles.css?v=202611290255" />
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 </head>
@@ -70,6 +70,35 @@
             <div class="polaroid-caption-text">
               <span class="polaroid-title">Unir PDF</span>
               <span class="polaroid-desc">Combinar, rotar y elegir páginas</span>
+            </div>
+            <svg class="icon-16 polaroid-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+        </button>
+
+        <button type="button" class="polaroid-card" id="open-editor-btn">
+          <div class="polaroid-frame" aria-hidden="true">
+            <div class="polaroid-editor-sheet">
+              <div class="polaroid-editor-head">
+                <span class="p-line p-line-short"></span>
+                <span class="polaroid-editor-badge">T</span>
+              </div>
+              <div class="polaroid-editor-body">
+                <span class="p-line polaroid-highlight-line"></span>
+                <span class="p-line"></span>
+                <span class="p-line p-line-med"></span>
+              </div>
+              <svg class="polaroid-sign-svg" viewBox="0 0 92 22" fill="none">
+                <path d="M4 16C12 5 18 19 26 11C33 4 38 17 47 13C55 9 67 16 86 11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+          </div>
+
+          <div class="polaroid-caption">
+            <div class="polaroid-caption-text">
+              <span class="polaroid-title">Editar PDF</span>
+              <span class="polaroid-desc">Texto, firmas, formas, blanquear y páginas</span>
             </div>
             <svg class="icon-16 polaroid-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -599,7 +628,299 @@
     </div>
   </div>
 
-  <script src="app.js?v=202611290235"></script>
-  <script src="merge.js?v=202611290235"></script>
+  <!-- ESPACIO DE TRABAJO 3: EDITOR PDF LOCAL -->
+  <div class="editor-workspace" id="editor-workspace" hidden>
+    <header class="editor-topbar">
+      <div class="editor-topbar-left">
+        <button type="button" class="back-btn" id="editor-back-btn" title="Volver al inicio">
+          <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M8.75 3L4.75 7L8.75 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>Inicio</span>
+        </button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <h2 class="merge-title">Editar PDF</h2>
+        <span class="meta-mono editor-doc-meta" id="editor-doc-meta">Sin documento</span>
+
+        <div class="toolbar-group">
+          <button type="button" class="toolbar-icon-btn" id="editor-undo-btn" title="Deshacer (Ctrl+Z)" aria-label="Deshacer" disabled>
+            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M4.25 4.25L2 6.5L4.25 8.75M2.25 6.5H8.5C10.433 6.5 12 8.067 12 10" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" class="toolbar-icon-btn" id="editor-redo-btn" title="Rehacer (Ctrl+Y)" aria-label="Rehacer" disabled>
+            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M9.75 4.25L12 6.5L9.75 8.75M11.75 6.5H5.5C3.567 6.5 2 8.067 2 10" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="editor-tools" role="toolbar" aria-label="Herramientas de edición">
+        <button type="button" class="editor-tool-btn is-active" data-tool="select" title="Seleccionar y mover">
+          <span>Mover</span>
+        </button>
+        <button type="button" class="editor-tool-btn" data-tool="text" title="Añadir o reemplazar texto existente">
+          <span>Texto</span>
+        </button>
+        <button type="button" class="editor-tool-btn" data-tool="sign" title="Agregar firma manuscrita, escrita o imagen">
+          <span>Firmar</span>
+        </button>
+        <button type="button" class="editor-tool-btn" data-tool="image" title="Insertar imagen o sello">
+          <span>Imagen</span>
+        </button>
+        <button type="button" class="editor-tool-btn" data-tool="whiteout" title="Blanquear o cubrir contenido">
+          <span>Blanquear</span>
+        </button>
+        <button type="button" class="editor-tool-btn" data-tool="annotate" title="Resaltar, subrayar, tachar o dibujar">
+          <span>Anotar</span>
+        </button>
+        <button type="button" class="editor-tool-btn" data-tool="shape" title="Formas, flechas y símbolos">
+          <span>Formas</span>
+        </button>
+        <button type="button" class="editor-tool-btn" data-tool="link" title="Agregar enlace URL o a página">
+          <span>Enlace</span>
+        </button>
+      </div>
+
+      <div class="editor-topbar-right">
+        <input
+          id="editor-file-input"
+          type="file"
+          accept=".pdf,application/pdf,.jpg,.jpeg,.png,image/jpeg,image/png"
+          multiple
+          hidden
+        />
+        <input
+          id="editor-image-input"
+          type="file"
+          accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+          hidden
+        />
+
+        <button type="button" class="toolbar-btn merge-action-btn" id="editor-search-toggle-btn" disabled title="Buscar y reemplazar texto">
+          <span>Buscar</span>
+        </button>
+        <button type="button" class="toolbar-btn merge-action-btn" id="editor-add-file-btn" title="Abrir PDF o anexar más páginas">
+          <span>+ Archivo</span>
+        </button>
+
+        <div class="toolbar-group">
+          <button type="button" class="toolbar-icon-btn" id="editor-zoom-out-btn" title="Alejar" aria-label="Alejar" disabled>
+            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M3.25 7H10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button type="button" class="toolbar-btn toolbar-zoom-reset" id="editor-zoom-fit-btn" title="Ajustar al lienzo" disabled>
+            Ajustar
+          </button>
+          <button type="button" class="toolbar-icon-btn" id="editor-zoom-in-btn" title="Acercar" aria-label="Acercar" disabled>
+            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M7 3.25V10.75M3.25 7H10.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="editor-body">
+      <!-- MINIATURAS DE PÁGINAS -->
+      <aside class="editor-thumbs-panel" id="editor-thumbs-panel" aria-label="Páginas del documento">
+        <div class="editor-thumbs-header">
+          <span class="section-label">Páginas (<span id="editor-page-count">0</span>)</span>
+          <button type="button" class="text-btn" id="editor-add-blank-btn" title="Agregar página en blanco">+ Blanca</button>
+        </div>
+        <ul class="editor-thumbs-list" id="editor-thumbs-list">
+          <li class="editor-thumbs-empty" id="editor-thumbs-empty">Sin páginas</li>
+        </ul>
+      </aside>
+
+      <!-- LIENZO INTERACTIVO -->
+      <main class="editor-stage" id="editor-stage" aria-label="Lienzo de edición">
+        <div class="status-banner editor-error-banner" id="editor-error-banner" role="alert" hidden>
+          <span id="editor-error-text"></span>
+          <button type="button" class="icon-btn" id="editor-dismiss-error-btn" aria-label="Cerrar aviso">
+            <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="merge-empty" id="editor-empty">
+          <h3 class="merge-empty-title">Editor PDF local</h3>
+          <p class="merge-empty-subtitle">
+            Edita o añade texto, firma, resalta, inserta imágenes o sellos, blanquea zonas, crea enlaces y reorganiza páginas en tu navegador.
+          </p>
+          <div class="editor-empty-actions">
+            <button type="button" class="btn-primary merge-empty-cta" id="editor-empty-upload-btn">
+              Seleccionar PDF o imagen
+            </button>
+            <button type="button" class="btn-secondary editor-blank-cta" id="editor-start-blank-btn">
+              Documento en blanco
+            </button>
+          </div>
+          <p class="merge-empty-hint">o arrastra y suelta tus archivos aquí · Sin límites ni subida a servidores</p>
+        </div>
+
+        <div class="editor-canvas-shell" id="editor-canvas-shell" hidden>
+          <div class="editor-page-bar" id="editor-page-bar">
+            <span class="meta-mono" id="editor-page-indicator">Página 1 de 1</span>
+            <div class="editor-page-bar-actions">
+              <button type="button" class="toolbar-btn merge-action-btn" id="editor-page-rot-left" title="Girar página 90° a la izquierda">↺ 90°</button>
+              <button type="button" class="toolbar-btn merge-action-btn" id="editor-page-rot-right" title="Girar página 90° a la derecha">↻ 90°</button>
+              <button type="button" class="toolbar-btn merge-action-btn" id="editor-page-insert-blank" title="Insertar página en blanco después">+ Blanca</button>
+              <button type="button" class="toolbar-btn merge-action-btn" id="editor-page-dup" title="Duplicar esta página">Duplicar</button>
+              <button type="button" class="toolbar-btn merge-action-btn is-danger-text" id="editor-page-del" title="Eliminar esta página">Eliminar</button>
+            </div>
+          </div>
+
+          <div class="editor-canvas-wrap" id="editor-canvas-wrap">
+            <div class="editor-sheet" id="editor-sheet">
+              <canvas id="editor-pdf-canvas"></canvas>
+              <canvas id="editor-overlay-canvas"></canvas>
+              <div class="editor-interaction-layer" id="editor-interaction-layer"></div>
+              <textarea
+                class="editor-inline-textarea"
+                id="editor-inline-textarea"
+                hidden
+                spellcheck="false"
+                aria-label="Editor de texto directo"
+              ></textarea>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- INSPECTOR CONTEXTUAL Y EXPORTACIÓN -->
+      <aside class="editor-sidebar" aria-label="Inspector y exportación">
+        <div class="editor-search-panel" id="editor-search-panel" hidden>
+          <div class="settings-header">
+            <span class="section-label">Buscar y reemplazar</span>
+            <button type="button" class="text-btn" id="editor-search-close-btn">Cerrar</button>
+          </div>
+          <div class="field">
+            <label for="editor-find-input">Buscar texto</label>
+            <input id="editor-find-input" class="input" type="text" placeholder="Ej. Nombre o monto..." autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="editor-replace-input">Reemplazar por</label>
+            <input id="editor-replace-input" class="input" type="text" placeholder="Texto nuevo..." autocomplete="off" />
+          </div>
+          <label class="switch-row switch-row-compact" for="editor-search-case">
+            <span class="switch-text">Distinguir mayúsculas</span>
+            <span class="ios-switch">
+              <input id="editor-search-case" type="checkbox" />
+              <span class="ios-switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <div class="editor-search-nav">
+            <span class="meta-mono" id="editor-search-count">0 / 0</span>
+            <div class="editor-search-btns">
+              <button type="button" class="toolbar-btn merge-action-btn" id="editor-search-prev" disabled>Ant.</button>
+              <button type="button" class="toolbar-btn merge-action-btn" id="editor-search-next" disabled>Sig.</button>
+            </div>
+          </div>
+          <div class="editor-search-actions">
+            <button type="button" class="btn-secondary" id="editor-replace-one-btn" disabled>Reemplazar</button>
+            <button type="button" class="btn-secondary" id="editor-replace-all-btn" disabled>Reemplazar todo</button>
+          </div>
+        </div>
+
+        <div class="editor-inspector-scroll" id="editor-inspector">
+          <div class="editor-inspector-empty">
+            Abre un documento o elige una herramienta arriba para comenzar.
+          </div>
+        </div>
+
+        <div class="right-footer">
+          <div class="editor-export-row">
+            <span class="meta-mono" id="editor-export-summary">0 páginas · 0 ediciones</span>
+          </div>
+          <div class="field">
+            <label for="editor-output-filename">Nombre del archivo editado</label>
+            <input
+              id="editor-output-filename"
+              class="input input-mono"
+              type="text"
+              value="Documento_Editado.pdf"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <button type="button" class="btn-primary" id="editor-download-btn" disabled>
+            Descargar PDF editado
+          </button>
+          <p class="footer-note" id="editor-footer-note">
+            Todas las ediciones se exportan localmente sin pérdida vectorial.
+          </p>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- MODAL PARA CREAR FIRMA (DIBUJAR / ESCRIBIR / IMAGEN) -->
+  <div class="modal-backdrop" id="editor-sign-modal" hidden role="dialog" aria-modal="true" aria-labelledby="sign-modal-title">
+    <div class="modal-sheet modal-sheet-sign">
+      <header class="modal-header">
+        <h3 class="modal-title" id="sign-modal-title">Crear firma</h3>
+        <button type="button" class="icon-btn" id="editor-sign-close-btn" aria-label="Cerrar">
+          <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+
+      <div class="sign-tabs">
+        <div class="segmented sign-segmented" role="tablist">
+          <button type="button" class="seg-btn is-active" data-sign-tab="draw" role="tab">Dibujar</button>
+          <button type="button" class="seg-btn" data-sign-tab="type" role="tab">Escribir</button>
+          <button type="button" class="seg-btn" data-sign-tab="upload" role="tab">Imagen</button>
+        </div>
+      </div>
+
+      <div class="sign-body">
+        <div class="sign-pane" id="sign-pane-draw">
+          <div class="sign-pad-toolbar">
+            <div class="sign-colors">
+              <button type="button" class="sign-color-dot is-active" data-sign-color="#1C1C1E" style="background:#1C1C1E" aria-label="Tinta negra"></button>
+              <button type="button" class="sign-color-dot" data-sign-color="#0F3D91" style="background:#0F3D91" aria-label="Tinta azul"></button>
+              <button type="button" class="sign-color-dot" data-sign-color="#B91C1C" style="background:#B91C1C" aria-label="Tinta roja"></button>
+            </div>
+            <button type="button" class="text-btn" id="sign-pad-clear-btn">Limpiar</button>
+          </div>
+          <canvas id="sign-pad-canvas" class="sign-pad-canvas" width="520" height="190"></canvas>
+        </div>
+
+        <div class="sign-pane" id="sign-pane-type" hidden>
+          <div class="field">
+            <label for="sign-type-input">Escribe tu nombre</label>
+            <input id="sign-type-input" class="input" type="text" placeholder="Ej. María Fernanda López" autocomplete="off" />
+          </div>
+          <div class="sign-styles-row">
+            <button type="button" class="toolbar-btn merge-action-btn is-active" data-sign-style="elegant">Elegante</button>
+            <button type="button" class="toolbar-btn merge-action-btn" data-sign-style="classic">Clásica</button>
+            <button type="button" class="toolbar-btn merge-action-btn" data-sign-style="modern">Moderna</button>
+            <button type="button" class="toolbar-btn merge-action-btn" data-sign-style="mono">Sello</button>
+          </div>
+          <canvas id="sign-type-preview" class="sign-pad-canvas" width="520" height="140"></canvas>
+        </div>
+
+        <div class="sign-pane" id="sign-pane-upload" hidden>
+          <input id="sign-upload-input" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden />
+          <button type="button" class="btn-secondary" id="sign-upload-btn">Seleccionar imagen de firma (PNG / JPG)</button>
+          <canvas id="sign-upload-preview" class="sign-pad-canvas" width="520" height="150"></canvas>
+        </div>
+      </div>
+
+      <footer class="modal-footer">
+        <button type="button" class="btn-secondary modal-done-btn" id="editor-sign-cancel-btn">Cancelar</button>
+        <button type="button" class="btn-primary modal-done-btn" id="editor-sign-save-btn">Usar firma</button>
+      </footer>
+    </div>
+  </div>
+
+  <script src="app.js?v=202611290255"></script>
+  <script src="merge.js?v=202611290255"></script>
+  <script src="editor.js?v=202611290255"></script>
 </body>
 </html>
