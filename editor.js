@@ -366,11 +366,15 @@
         minX = item.x;
         maxX = item.x + Math.min(item.w, 24);
       }
+      const tightH =
+        lineCoords.length === 1
+          ? item.fontSize * 1.05 + (item.underline ? Math.max(1.5, item.fontSize * 0.18) : 1.0)
+          : boxH + (item.underline ? Math.max(2, item.fontSize * 0.22) : 1.6);
       const cur = {
         x: Math.max(0, minX - 1.5),
-        y: Math.max(0, item.y - 1.2),
+        y: Math.max(0, item.y - 0.5),
         w: Math.max(12, maxX - minX + 3),
-        h: boxH + (item.underline ? Math.max(2, item.fontSize * 0.22) : 2.4),
+        h: tightH,
       };
       if (item.origCover) {
         const oc = item.origCover;
@@ -890,13 +894,14 @@
       }
     }
 
+    const coverY = Math.max(0, run.y - 0.6);
     const finalCover = {
       x: Math.max(0, run.x - 2),
-      y: baseCover.y,
+      y: coverY,
       w: Math.min(dims.width - Math.max(0, run.x - 2), run.w + (underline ? 8 : 5)),
       h: Math.min(
-        dims.height - baseCover.y,
-        underline ? Math.max(baseCover.h, run.baselineY - baseCover.y + run.fontSize * 0.34) : baseCover.h
+        dims.height - coverY,
+        underline ? Math.max(run.h + 1.2, run.baselineY - coverY + run.fontSize * 0.28) : run.h + 1.2
       ),
     };
     if (bgMode === 'patch') {
