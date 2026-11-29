@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=202611290310" />
+  <link rel="stylesheet" href="styles.css?v=202611290335" />
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 </head>
@@ -704,6 +704,9 @@
         <button type="button" class="toolbar-btn merge-action-btn" id="editor-add-file-btn" title="Abrir PDF o anexar más páginas">
           <span>+ Archivo</span>
         </button>
+        <button type="button" class="toolbar-btn merge-action-btn is-danger-text" id="editor-clear-doc-btn" hidden title="Eliminar documento actual y volver a cargar">
+          <span>Eliminar PDF</span>
+        </button>
 
         <div class="toolbar-group">
           <button type="button" class="toolbar-icon-btn" id="editor-zoom-out-btn" title="Alejar" aria-label="Alejar" disabled>
@@ -919,8 +922,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=202611290310"></script>
-  <script src="merge.js?v=202611290310"></script>
-  <script src="editor.js?v=202611290310"></script>
+  <script src="app.js?v=202611290335"></script>
+  <script src="merge.js?v=202611290335"></script>
+  <script src="editor.js?v=202611290335"></script>
 </body>
 </html>

@@ -36,9 +36,13 @@
       fontFamily: 'helvetica',
       bold: false,
       italic: false,
+      underline: false,
+      align: 'left',
+      letterSpacing: 0,
       fontSize: 13,
       textColor: '#1C1C1E',
       opaqueBg: false,
+      bgMode: 'none',
       bgColor: '#FFFFFF',
       annotateMode: 'highlight', // 'highlight'|'underline'|'strike'|'ink'|'ink-highlight'
       annotateColor: '#FACC15',
@@ -59,7 +63,9 @@
     zoomMode: 'fit',
     zoomScale: 1,
     cachedPageRender: null,
-    textRunsCache: new Map(), // key -> [{ x, y, w, h, fontSize, text }]
+    textRunsCache: new Map(), // key -> [{ x, y, w, h, fontSize, text, ... }]
+    pageOpColorsCache: new Map(), // key -> ['#RRGGBB', ...]
+    sampleCanvasCache: new Map(), // key -> { canvas, ctx, scale, visualW, visualH }
     thumbCache: new Map(), // key -> { canvas, cssW, cssH }
     imageCache: new Map(), // dataUrl -> HTMLImageElement
     metricsFonts: new Map(), // key -> PDFFont
@@ -94,6 +100,7 @@
     imageInput: document.getElementById('editor-image-input'),
     searchToggleBtn: document.getElementById('editor-search-toggle-btn'),
     addFileBtn: document.getElementById('editor-add-file-btn'),
+    clearDocBtn: document.getElementById('editor-clear-doc-btn'),
     zoomOutBtn: document.getElementById('editor-zoom-out-btn'),
     zoomFitBtn: document.getElementById('editor-zoom-fit-btn'),
     zoomInBtn: document.getElementById('editor-zoom-in-btn'),
@@ -295,9 +302,226 @@
     return lines;
   }
 
+  function rgbToHex(r, g, b) {
+    const clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v)));
+    return (
+      '#' +
+      [clamp255(r), clamp255(g), clamp255(b)]
+        .map((n) => n.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase()
+    );
+  }
+
+  function toRgb255(c) {
+    if (Array.isArray(c)) return c;
+    const [r, g, b] = shared.hexToRgbTuple(c);
+    return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+  }
+
+  function colorDistance(c1, c2) {
+    const [r1, g1, b1] = toRgb255(c1);
+    const [r2, g2, b2] = toRgb255(c2);
+    return Math.hypot(r1 - r2, g1 - g2, b1 - b2);
+  }
+
+  function isDarkHex(hex) {
+    const [r, g, b] = toRgb255(hex || '#FFFFFF');
+    return 0.299 * r + 0.587 * g + 0.114 * b < 135;
+  }
+
+  function medianOfSorted(arr) {
+    if (!arr.length) return 0;
+    const s = arr.slice().sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
+  }
+
+  function medianRgb(pixels) {
+    if (!pixels.length) return [255, 255, 255];
+    return [
+      medianOfSorted(pixels.map((p) => p[0])),
+      medianOfSorted(pixels.map((p) => p[1])),
+      medianOfSorted(pixels.map((p) => p[2])),
+    ];
+  }
+
+  function measureTrackedTextWidth(text, fontSize, font, letterSpacing = 0) {
+    if (!text) return 0;
+    const baseW = font.widthOfTextAtSize(text, fontSize);
+    if (!letterSpacing || Math.abs(letterSpacing) < 0.05 || text.length <= 1) return baseW;
+    return Math.max(0, baseW + (text.length - 1) * letterSpacing);
+  }
+
+  function getTextCoverageBox(item, pad, lineCoords, boxH) {
+    if (item.fromDetectedRun && lineCoords.length > 0) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      for (const lc of lineCoords) {
+        if (lc.lineW <= 0) continue;
+        minX = Math.min(minX, lc.lineX);
+        maxX = Math.max(maxX, lc.lineX + lc.lineW);
+      }
+      if (!Number.isFinite(minX)) {
+        minX = item.x;
+        maxX = item.x + Math.min(item.w, 24);
+      }
+      const cur = {
+        x: Math.max(0, minX - 1.5),
+        y: Math.max(0, item.y - 1.2),
+        w: Math.max(12, maxX - minX + 3),
+        h: boxH + (item.underline ? Math.max(2, item.fontSize * 0.22) : 2.4),
+      };
+      if (item.origCover) {
+        const oc = item.origCover;
+        const nearOrigin = Math.hypot(cur.x - oc.x, cur.y - oc.y) <= Math.max(80, item.w * 1.2);
+        if (nearOrigin) {
+          const x0 = Math.min(oc.x, cur.x);
+          const y0 = Math.min(oc.y, cur.y);
+          const x1 = Math.max(oc.x + oc.w, cur.x + cur.w);
+          const y1 = Math.max(oc.y + oc.h, cur.y + cur.h);
+          return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        }
+      }
+      return cur;
+    }
+    return { x: item.x, y: item.y, w: item.w, h: boxH };
+  }
+
+  async function getCleanPageSampleCanvas(page) {
+    const dims = getPageVisualDims(page);
+    const key = `${page.sourceId || 'blank'}|${page.srcPageIndex}|${dims.totalRot}`;
+    if (editorState.sampleCanvasCache.has(key)) {
+      return editorState.sampleCanvasCache.get(key);
+    }
+    const scale = 2;
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(2, Math.round(dims.width * scale));
+    cv.height = Math.max(2, Math.round(dims.height * scale));
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+
+    if (page.type === 'pdf') {
+      const src = editorState.sources.get(page.sourceId);
+      if (src) {
+        const pdfPage = await src.pdfJsDoc.getPage(page.srcPageIndex + 1);
+        const vp = pdfPage.getViewport({ scale, rotation: dims.totalRot });
+        await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+      }
+    }
+    const entry = { canvas: cv, ctx, scale, visualW: dims.width, visualH: dims.height };
+    editorState.sampleCanvasCache.set(key, entry);
+    return entry;
+  }
+
+  function parseOperatorTextColors(opList) {
+    const OPS = window.pdfjsLib?.OPS;
+    if (!OPS || !opList?.fnArray) return [];
+    const stack = [];
+    let fillHex = '#000000';
+    const colors = new Set();
+
+    const toNormRgbHex = (args) => {
+      if (!args || args.length === 0) return null;
+      if (typeof args[0] === 'string' && args[0].startsWith('#')) {
+        return args[0].slice(0, 7).toUpperCase();
+      }
+      const arr = args.length === 1 && (Array.isArray(args[0]) || ArrayBuffer.isView(args[0])) ? args[0] : args;
+      if (arr.length < 3) return null;
+      const maxV = Math.max(arr[0], arr[1], arr[2]);
+      const mult = maxV <= 1.001 ? 255 : 1;
+      return rgbToHex(arr[0] * mult, arr[1] * mult, arr[2] * mult);
+    };
+
+    for (let i = 0; i < opList.fnArray.length; i += 1) {
+      const fn = opList.fnArray[i];
+      const args = opList.argsArray[i];
+      if (fn === OPS.save) {
+        stack.push(fillHex);
+      } else if (fn === OPS.restore) {
+        if (stack.length) fillHex = stack.pop();
+      } else if (fn === OPS.setFillRGBColor) {
+        const hex = toNormRgbHex(args);
+        if (hex) fillHex = hex;
+      } else if (fn === OPS.setFillGray && args?.length >= 1) {
+        const g = args[0] <= 1.001 ? args[0] * 255 : args[0];
+        fillHex = rgbToHex(g, g, g);
+      } else if (fn === OPS.setFillCMYKColor && args?.length >= 4) {
+        const [c, m, y, k] = args;
+        const r = 255 * (1 - c) * (1 - k);
+        const g = 255 * (1 - m) * (1 - k);
+        const b = 255 * (1 - y) * (1 - k);
+        fillHex = rgbToHex(r, g, b);
+      } else if (
+        fn === OPS.showText ||
+        fn === OPS.showSpacedText ||
+        fn === OPS.nextLineShowText ||
+        fn === OPS.nextLineSetSpacingShowText
+      ) {
+        colors.add(fillHex);
+      }
+    }
+    return Array.from(colors);
+  }
+
+  function classifyDetectedFont(rawName, fontObj, styleObj, matrix) {
+    const candidate = fontObj?.name || rawName || '';
+    const clean = candidate.replace(/^[A-Z]{6}\+/, '').replace(/,.*$/, '').trim();
+    const low = clean.toLowerCase();
+
+    const bold =
+      Boolean(fontObj?.bold || fontObj?.black) ||
+      /(bold|black|heavy|semibold|demi|extrabold|ultrabold|medium|-bd\b|\bbd\b|-b\b)/i.test(clean);
+
+    let hasSkew = false;
+    if (Array.isArray(matrix) && matrix.length >= 4) {
+      const baseLen = Math.hypot(matrix[0], matrix[1]);
+      const ascLen = Math.hypot(matrix[2], matrix[3]);
+      if (baseLen > 0.001 && ascLen > 0.001) {
+        const dot = (matrix[0] * matrix[2] + matrix[1] * matrix[3]) / (baseLen * ascLen);
+        hasSkew = Math.abs(dot) > 0.05;
+      }
+    }
+    const italic =
+      Boolean(fontObj?.italic) ||
+      hasSkew ||
+      /(italic|oblique|slant|cursiv|-it\b|\bit\b|-i\b|bi\b)/i.test(clean);
+
+    let fontFamily = 'helvetica';
+    if (
+      fontObj?.isMonospace ||
+      styleObj?.fontFamily === 'monospace' ||
+      /(courier|consolas|monaco|menlo|mono|typewriter|code|lucida\s*console)/i.test(low)
+    ) {
+      fontFamily = 'courier';
+    } else if (
+      fontObj?.isSerifFont ||
+      styleObj?.fontFamily === 'serif' ||
+      /(times|serif|georgia|garamond|cambria|palatino|baskerville|book|century|minion|didot|bodoni|merriweather|playfair|lora|caslon)/i.test(low)
+    ) {
+      fontFamily = 'times';
+    }
+
+    let detectedFontName = clean || (fontFamily === 'times' ? 'Times New Roman' : fontFamily === 'courier' ? 'Courier' : 'Helvetica');
+    if (/timesnewroman|times-roman|\btimes\b/i.test(low)) detectedFontName = 'Times New Roman';
+    else if (/couriernew|\bcourier\b/i.test(low)) detectedFontName = 'Courier';
+    else if (/helvetica/i.test(low)) detectedFontName = 'Helvetica';
+    else if (/arial/i.test(low)) detectedFontName = 'Arial';
+    else {
+      detectedFontName = detectedFontName
+        .replace(/(PS)?(-?(Bold|Italic|Oblique|Regular|Medium|SemiBold|BoldItalic|BoldOblique))+(MT|PS)?$/i, '')
+        .replace(/[-_]+/g, ' ')
+        .trim() || 'Helvetica';
+    }
+
+    return { fontFamily, bold, italic, detectedFontName, rawFontName: clean };
+  }
+
   async function extractPageTextRuns(page) {
     if (page.type !== 'pdf') return [];
-    const { totalRot } = getPageVisualDims(page);
+    const dims = getPageVisualDims(page);
+    const totalRot = dims.totalRot;
     const cacheKey = `${page.sourceId}|${page.srcPageIndex}|${totalRot}`;
     if (editorState.textRunsCache.has(cacheKey)) {
       return editorState.textRunsCache.get(cacheKey);
@@ -306,33 +530,67 @@
     if (!src) return [];
     const pdfPage = await src.pdfJsDoc.getPage(page.srcPageIndex + 1);
     const vp = pdfPage.getViewport({ scale: 1, rotation: totalRot });
+
+    // Resolver commonObjs (fuentes) y capturar colores vectoriales de texto del operador PDF
+    try {
+      const opList = await pdfPage.getOperatorList();
+      editorState.pageOpColorsCache.set(cacheKey, parseOperatorTextColors(opList));
+    } catch {
+      editorState.pageOpColorsCache.set(cacheKey, []);
+    }
+
     const content = await pdfPage.getTextContent();
+    const styles = content.styles || {};
 
     const raw = [];
     for (const item of content.items) {
       if (!item.str || !item.str.trim()) continue;
       const m = window.pdfjsLib.Util.transform(vp.transform, item.transform);
       const fontSize = Math.max(6, Math.hypot(m[0], m[1]) || Math.hypot(m[2], m[3]) || item.height || 11);
-      const w = Math.max(8, item.width || fontSize * item.str.length * 0.55);
-      const h = fontSize * 1.24;
+      const roundedFs = Number((Math.round(fontSize * 2) / 2).toFixed(1));
+      const w = Math.max(8, item.width || roundedFs * item.str.length * 0.55);
+      const h = roundedFs * 1.24;
+
+      let fontObj = null;
+      if (item.fontName && pdfPage.commonObjs) {
+        try {
+          if (pdfPage.commonObjs.has(item.fontName)) {
+            fontObj = pdfPage.commonObjs.get(item.fontName);
+          }
+        } catch {
+          fontObj = null;
+        }
+      }
+      const fontInfo = classifyDetectedFont(item.fontName, fontObj, styles[item.fontName], m);
+
       raw.push({
         x: m[4],
         baselineY: m[5],
-        y: m[5] - fontSize * 0.96,
+        y: m[5] - roundedFs * 0.96,
         w,
         h,
-        fontSize: Number(fontSize.toFixed(1)),
+        fontSize: roundedFs,
+        fontName: item.fontName || '',
+        fontInfo,
         text: item.str,
       });
     }
 
-    // Agrupar fragmentos contiguos en la misma línea visual para edición cómoda
-    raw.sort((a, b) => Math.abs(a.baselineY - b.baselineY) < 3 ? a.x - b.x : a.baselineY - b.baselineY);
+    // Agrupar fragmentos contiguos en la misma línea solo si comparten fuente y tamaño aproximado
+    raw.sort((a, b) => (Math.abs(a.baselineY - b.baselineY) < 3 ? a.x - b.x : a.baselineY - b.baselineY));
     const merged = [];
     for (const seg of raw) {
       const prev = merged[merged.length - 1];
+      const sameFont =
+        prev &&
+        (prev.fontName === seg.fontName ||
+          (prev.fontInfo.fontFamily === seg.fontInfo.fontFamily &&
+            prev.fontInfo.bold === seg.fontInfo.bold &&
+            prev.fontInfo.italic === seg.fontInfo.italic));
       if (
         prev &&
+        sameFont &&
+        Math.abs(prev.fontSize - seg.fontSize) <= 0.6 &&
         Math.abs(prev.baselineY - seg.baselineY) <= Math.max(prev.fontSize, seg.fontSize) * 0.35 &&
         seg.x - (prev.x + prev.w) <= Math.max(prev.fontSize, seg.fontSize) * 1.4 &&
         seg.x >= prev.x - 4
@@ -350,8 +608,381 @@
       }
     }
 
+    if (merged.length > 0) {
+      const minLeft = Math.min(...merged.map((r) => r.x));
+      const maxRight = Math.max(...merged.map((r) => r.x + r.w));
+      merged.forEach((r) => {
+        if (r.w < dims.width * 0.72) {
+          if (Math.abs(r.x + r.w / 2 - dims.width / 2) <= 10 && r.x > minLeft + 20) {
+            r.align = 'center';
+          } else if (Math.abs(r.x + r.w - maxRight) <= 8 && r.x > dims.width * 0.52) {
+            r.align = 'right';
+          } else {
+            r.align = 'left';
+          }
+        } else {
+          r.align = 'left';
+        }
+      });
+    }
+
     editorState.textRunsCache.set(cacheKey, merged);
     return merged;
+  }
+
+  function buildCoonsPatchDataUrl(coverBox, imgData, canvasW, canvasH, scale) {
+    const x0 = Math.max(0, Math.round(coverBox.x * scale));
+    const y0 = Math.max(0, Math.round(coverBox.y * scale));
+    const x1 = Math.min(canvasW - 1, Math.round((coverBox.x + coverBox.w) * scale));
+    const y1 = Math.min(canvasH - 1, Math.round((coverBox.y + coverBox.h) * scale));
+    const pw = Math.max(2, x1 - x0 + 1);
+    const ph = Math.max(2, y1 - y0 + 1);
+
+    const readPx = (px, py) => {
+      const cx = Math.max(0, Math.min(canvasW - 1, px));
+      const cy = Math.max(0, Math.min(canvasH - 1, py));
+      const idx = (cy * canvasW + cx) * 4;
+      return [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
+    };
+
+    const sampleCleanStrip = (coords) => {
+      const raw = coords.map(([cx, cy]) => readPx(cx, cy));
+      const med = medianRgb(raw);
+      return raw.map((p) => (colorDistance(p, med) > 45 ? med : p));
+    };
+
+    const topCoords = Array.from({ length: pw }, (_, i) => [x0 + i, Math.max(0, y0 - 2)]);
+    const botCoords = Array.from({ length: pw }, (_, i) => [x0 + i, Math.min(canvasH - 1, y1 + 2)]);
+    const leftCoords = Array.from({ length: ph }, (_, j) => [Math.max(0, x0 - 2), y0 + j]);
+    const rightCoords = Array.from({ length: ph }, (_, j) => [Math.min(canvasW - 1, x1 + 2), y0 + j]);
+
+    const topEdge = sampleCleanStrip(topCoords);
+    const botEdge = sampleCleanStrip(botCoords);
+    const leftEdge = sampleCleanStrip(leftCoords);
+    const rightEdge = sampleCleanStrip(rightCoords);
+
+    const TL = topEdge[0];
+    const TR = topEdge[pw - 1];
+    const BL = botEdge[0];
+    const BR = botEdge[pw - 1];
+
+    const patchCv = document.createElement('canvas');
+    patchCv.width = pw;
+    patchCv.height = ph;
+    const pCtx = patchCv.getContext('2d');
+    const out = pCtx.createImageData(pw, ph);
+    const d = out.data;
+
+    for (let j = 0; j < ph; j += 1) {
+      const v = ph > 1 ? j / (ph - 1) : 0;
+      const lv = leftEdge[j];
+      const rv = rightEdge[j];
+      for (let i = 0; i < pw; i += 1) {
+        const u = pw > 1 ? i / (pw - 1) : 0;
+        const tu = topEdge[i];
+        const bu = botEdge[i];
+        const off = (j * pw + i) * 4;
+        for (let ch = 0; ch < 3; ch += 1) {
+          const vert = tu[ch] * (1 - v) + bu[ch] * v;
+          const horiz = lv[ch] * (1 - u) + rv[ch] * u;
+          const bilerp =
+            TL[ch] * (1 - u) * (1 - v) +
+            TR[ch] * u * (1 - v) +
+            BL[ch] * (1 - u) * v +
+            BR[ch] * u * v;
+          d[off + ch] = Math.max(0, Math.min(255, Math.round(vert + horiz - bilerp)));
+        }
+        d[off + 3] = 255;
+      }
+    }
+    pCtx.putImageData(out, 0, 0);
+    return { dataUrl: patchCv.toDataURL('image/png'), data: d, pw, ph };
+  }
+
+  async function analyzeRunAesthetics(page, run) {
+    const dims = getPageVisualDims(page);
+    const cacheKey = `${page.sourceId || 'blank'}|${page.srcPageIndex}|${dims.totalRot}`;
+    const opColors = editorState.pageOpColorsCache.get(cacheKey) || [];
+    const sample = await getCleanPageSampleCanvas(page);
+    const s = sample.scale;
+    const cw = sample.canvas.width;
+    const ch = sample.canvas.height;
+    const imgData = sample.ctx.getImageData(0, 0, cw, ch).data;
+
+    const readPx = (px, py) => {
+      const cx = Math.max(0, Math.min(cw - 1, Math.round(px)));
+      const cy = Math.max(0, Math.min(ch - 1, Math.round(py)));
+      const i = (cy * cw + cx) * 4;
+      return [imgData[i], imgData[i + 1], imgData[i + 2]];
+    };
+
+    const rx = Math.max(0, run.x);
+    const ry = Math.max(0, run.y);
+    const rw = Math.min(dims.width - rx, Math.max(6, run.w));
+    const rh = Math.min(dims.height - ry, Math.max(6, run.h));
+
+    // 1. Muestrear anillo perimetral del fondo
+    const topPixels = [];
+    const botPixels = [];
+    const leftPixels = [];
+    const rightPixels = [];
+
+    const xStart = Math.round(Math.max(0, (rx - 2) * s));
+    const xEnd = Math.round(Math.min(cw - 1, (rx + rw + 2) * s));
+    const stepX = Math.max(1, Math.floor((xEnd - xStart) / 48));
+
+    for (let px = xStart; px <= xEnd; px += stepX) {
+      for (const dy of [-3.5, -2.2, -1.3]) {
+        const py = Math.round((ry + dy) * s);
+        if (py >= 0 && py < ch) topPixels.push(readPx(px, py));
+      }
+      for (const dy of [1.5, 2.5, 3.8]) {
+        const py = Math.round((ry + rh + dy) * s);
+        if (py >= 0 && py < ch) botPixels.push(readPx(px, py));
+      }
+    }
+
+    const yStart = Math.round(Math.max(0, ry * s));
+    const yEnd = Math.round(Math.min(ch - 1, (ry + rh) * s));
+    const stepY = Math.max(1, Math.floor((yEnd - yStart) / 14));
+    for (let py = yStart; py <= yEnd; py += stepY) {
+      for (const dx of [-4, -2.5, -1.5]) {
+        const px = Math.round((rx + dx) * s);
+        if (px >= 0 && px < cw) leftPixels.push(readPx(px, py));
+      }
+      for (const dx of [1.5, 2.5, 4]) {
+        const px = Math.round((rx + rw + dx) * s);
+        if (px >= 0 && px < cw) rightPixels.push(readPx(px, py));
+      }
+    }
+
+    const ringAll = [...topPixels, ...botPixels, ...leftPixels, ...rightPixels];
+    let bgRgb = [255, 255, 255];
+    if (ringAll.length > 0) {
+      const buckets = new Map();
+      for (const p of ringAll) {
+        const k = `${Math.round(p[0] / 12) * 12},${Math.round(p[1] / 12) * 12},${Math.round(p[2] / 12) * 12}`;
+        buckets.set(k, (buckets.get(k) || 0) + 1);
+      }
+      let bestKey = '';
+      let bestCount = -1;
+      for (const [k, cnt] of buckets.entries()) {
+        if (cnt > bestCount) {
+          bestCount = cnt;
+          bestKey = k;
+        }
+      }
+      const center = bestKey.split(',').map(Number);
+      const cluster = ringAll.filter((p) => colorDistance(p, center) <= 22);
+      bgRgb = medianRgb(cluster.length ? cluster : ringAll);
+    }
+    const bgColor = rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]);
+
+    const cleanEdgeMedian = (arr) => {
+      if (arr.length < 4) return null;
+      const med = medianRgb(arr);
+      const filtered = arr.filter((p) => colorDistance(p, med) <= 45);
+      return medianRgb(filtered.length >= 3 ? filtered : arr);
+    };
+
+    const edgeMeds = [topPixels, botPixels, leftPixels, rightPixels]
+      .map(cleanEdgeMedian)
+      .filter(Boolean);
+    let maxEdgeDiff = 0;
+    for (let i = 0; i < edgeMeds.length; i += 1) {
+      for (let j = i + 1; j < edgeMeds.length; j += 1) {
+        maxEdgeDiff = Math.max(maxEdgeDiff, colorDistance(edgeMeds[i], edgeMeds[j]));
+      }
+    }
+
+    let bgMode = maxEdgeDiff > 14 ? 'patch' : 'solid';
+    let bgPatchInfo = null;
+    const baseCover = {
+      x: Math.max(0, run.x - 1.5),
+      y: Math.max(0, run.y - 1.2),
+      w: Math.min(dims.width - Math.max(0, run.x - 1.5), run.w + 3.0),
+      h: Math.min(dims.height - Math.max(0, run.y - 1.2), run.h + 2.4),
+    };
+    if (bgMode === 'patch') {
+      bgPatchInfo = buildCoonsPatchDataUrl(baseCover, imgData, cw, ch, s);
+    }
+
+    // Helper para fondo local al muestrear tinta y subrayado
+    const localBgAt = (px, py) => {
+      if (bgPatchInfo) {
+        const bx = Math.round(px - baseCover.x * s);
+        const by = Math.round(py - baseCover.y * s);
+        if (bx >= 0 && bx < bgPatchInfo.pw && by >= 0 && by < bgPatchInfo.ph) {
+          const i = (by * bgPatchInfo.pw + bx) * 4;
+          return [bgPatchInfo.data[i], bgPatchInfo.data[i + 1], bgPatchInfo.data[i + 2]];
+        }
+      }
+      return bgRgb;
+    };
+
+    // 2. Detectar color real del texto por distancia máxima respecto al fondo
+    const ix0 = Math.round(rx * s);
+    const ix1 = Math.round(Math.min(cw - 1, (rx + rw) * s));
+    const iy0 = Math.round(ry * s);
+    const iy1 = Math.round(Math.min(ch - 1, (ry + rh) * s));
+    const inkSamples = [];
+    let maxInkDist = 0;
+    const sx = Math.max(1, Math.floor((ix1 - ix0) / 80));
+    for (let py = iy0; py <= iy1; py += 1) {
+      for (let px = ix0; px <= ix1; px += sx) {
+        const pix = readPx(px, py);
+        const dist = colorDistance(pix, localBgAt(px, py));
+        if (dist > 18) {
+          inkSamples.push({ pix, dist });
+          if (dist > maxInkDist) maxInkDist = dist;
+        }
+      }
+    }
+
+    let textRgb = isDarkHex(bgColor) ? [255, 255, 255] : [28, 28, 30];
+    if (inkSamples.length > 0) {
+      let core = inkSamples.filter((o) => o.dist >= Math.max(24, maxInkDist * 0.72)).map((o) => o.pix);
+      if (core.length < 4) {
+        core = inkSamples.filter((o) => o.dist >= Math.max(18, maxInkDist * 0.55)).map((o) => o.pix);
+      }
+      if (core.length > 0) {
+        textRgb = medianRgb(core);
+      }
+    }
+
+    let textColor = rgbToHex(textRgb[0], textRgb[1], textRgb[2]);
+    if (textRgb[0] < 18 && textRgb[1] < 18 && textRgb[2] < 18) textColor = '#000000';
+    else if (textRgb[0] > 245 && textRgb[1] > 245 && textRgb[2] > 245) textColor = '#FFFFFF';
+
+    let bestOpHex = null;
+    let bestOpDist = 29;
+    for (const opHex of opColors) {
+      const dToText = colorDistance(opHex, textRgb);
+      const dToBg = colorDistance(opHex, bgRgb);
+      if (dToText < bestOpDist && dToBg > 16) {
+        bestOpDist = dToText;
+        bestOpHex = opHex;
+      }
+    }
+    if (bestOpHex) {
+      textColor = bestOpHex;
+      textRgb = toRgb255(bestOpHex);
+    }
+
+    // 3. Detectar línea de subrayado bajo la línea base
+    let underline = false;
+    const uyStart = Math.round(Math.min(ch - 1, (run.baselineY + run.fontSize * 0.06) * s));
+    const uyEnd = Math.round(Math.min(ch - 1, (run.baselineY + run.fontSize * 0.32) * s));
+    const uxStep = Math.max(1, Math.floor((ix1 - ix0) / 48));
+    for (let py = uyStart; py <= uyEnd; py += 1) {
+      let totalCols = 0;
+      let hitCols = 0;
+      for (let px = ix0; px <= ix1; px += uxStep) {
+        totalCols += 1;
+        const pix = readPx(px, py);
+        if (colorDistance(pix, textRgb) <= 68 && colorDistance(pix, localBgAt(px, py)) >= 28) {
+          hitCols += 1;
+        }
+      }
+      if (totalCols >= 5 && hitCols / totalCols >= 0.72) {
+        underline = true;
+        break;
+      }
+    }
+
+    const finalCover = {
+      x: Math.max(0, run.x - 2),
+      y: baseCover.y,
+      w: Math.min(dims.width - Math.max(0, run.x - 2), run.w + (underline ? 8 : 5)),
+      h: Math.min(
+        dims.height - baseCover.y,
+        underline ? Math.max(baseCover.h, run.baselineY - baseCover.y + run.fontSize * 0.34) : baseCover.h
+      ),
+    };
+    if (bgMode === 'patch') {
+      bgPatchInfo = buildCoonsPatchDataUrl(finalCover, imgData, cw, ch, s);
+    }
+
+    // 4. Calibrar tracking (letterSpacing) y línea base exacta
+    const fi = run.fontInfo || { fontFamily: 'helvetica', bold: false, italic: false, detectedFontName: 'Helvetica' };
+    const metricsFont = await getMetricsFont(fi.fontFamily, fi.bold, fi.italic);
+    const safeText = shared.sanitizeWinAnsiText(run.text || '', metricsFont);
+    let letterSpacing = 0;
+    if (safeText.length >= 4) {
+      const naturalW = metricsFont.widthOfTextAtSize(safeText, run.fontSize);
+      const perChar = (run.w - naturalW) / (safeText.length - 1);
+      if (perChar >= 0.45 && perChar <= run.fontSize * 0.6) {
+        letterSpacing = Number(perChar.toFixed(1));
+      }
+    }
+    const asc = metricsFont.heightAtSize(run.fontSize, { descender: false });
+    const alignedY = Math.max(0, run.baselineY - asc);
+
+    const allRuns = await extractPageTextRuns(page);
+    const sameRowRuns = allRuns.filter(
+      (o) => o !== run && Math.abs(o.baselineY - run.baselineY) <= run.fontSize * 0.6
+    );
+    const leftSib = sameRowRuns
+      .filter((o) => o.x + o.w <= run.x + 2)
+      .sort((a, b) => (b.x + b.w) - (a.x + a.w))[0];
+    const rightSib = sameRowRuns
+      .filter((o) => o.x >= run.x + run.w - 2)
+      .sort((a, b) => a.x - b.x)[0];
+    const leftBound = leftSib ? leftSib.x + leftSib.w + 10 : 24;
+    const rightBound = rightSib ? rightSib.x - 10 : dims.width - 24;
+
+    const align = run.align || 'left';
+    let itemW = Math.max(run.w + 24, 90);
+    let itemX = run.x;
+    if (align === 'center') {
+      const midX = run.x + run.w / 2;
+      const halfSpan = Math.max((run.w + 48) / 2, Math.min(midX - leftBound, rightBound - midX));
+      itemW = Math.min(dims.width - 16, Math.max(120, halfSpan * 2));
+      itemX = Math.max(0, Math.min(dims.width - itemW, midX - itemW / 2));
+    } else if (align === 'right') {
+      const rightEdge = run.x + run.w;
+      itemW = Math.min(dims.width - 16, Math.max(run.w + 36, rightEdge - leftBound));
+      itemX = Math.max(0, rightEdge - itemW);
+    } else {
+      itemW = Math.max(run.w + 24, Math.min(dims.width - itemX - 8, rightBound - itemX));
+    }
+
+    return {
+      x: itemX,
+      y: alignedY,
+      w: itemW,
+      h: Math.max(run.h + 4, run.fontSize * 1.25 + 4),
+      fontFamily: fi.fontFamily,
+      bold: fi.bold,
+      italic: fi.italic,
+      underline,
+      align,
+      letterSpacing,
+      fontSize: run.fontSize,
+      color: textColor,
+      opaqueBg: true,
+      bgMode,
+      bgColor,
+      bgPatchDataUrl: bgPatchInfo ? bgPatchInfo.dataUrl : null,
+      origCover: finalCover,
+      detectedFontName: fi.detectedFontName,
+      rawFontName: fi.rawFontName,
+      detectedStyle: {
+        fontFamily: fi.fontFamily,
+        bold: fi.bold,
+        italic: fi.italic,
+        underline,
+        align,
+        letterSpacing,
+        fontSize: run.fontSize,
+        color: textColor,
+        opaqueBg: true,
+        bgMode,
+        bgColor,
+        bgPatchDataUrl: bgPatchInfo ? bgPatchInfo.dataUrl : null,
+        detectedFontName: fi.detectedFontName,
+      },
+    };
   }
 
   function loadImageCached(dataUrl) {
@@ -392,6 +1023,40 @@
     editorState.historyStack = [];
     editorState.redoStack = [];
     pushHistorySnapshot();
+    renderEditorAll();
+  }
+
+  function clearDocument() {
+    commitInlineTextIfAny();
+    clearError();
+    editorState.sources.forEach((src) => {
+      try {
+        src.pdfJsDoc?.destroy?.().catch(() => {});
+      } catch {
+        // Ignorar errores de limpieza de worker
+      }
+    });
+    editorState.sources.clear();
+    editorState.pages = [];
+    editorState.activePageId = null;
+    editorState.selectedItemId = null;
+    editorState.cachedPageRender = null;
+    editorState.textRunsCache.clear();
+    editorState.pageOpColorsCache.clear();
+    editorState.sampleCanvasCache.clear();
+    editorState.thumbCache.clear();
+    editorState.searchMatches = [];
+    editorState.activeMatchIndex = -1;
+    editorState.historyStack = [];
+    editorState.redoStack = [];
+    editorState.editingTextId = null;
+    els.inlineTextarea.hidden = true;
+    els.searchPanel.hidden = true;
+    els.findInput.value = '';
+    els.replaceInput.value = '';
+    els.searchCount.textContent = '0 / 0';
+    els.outputFilename.value = 'Documento_Editado.pdf';
+    els.footerNote.textContent = 'Todas las ediciones se exportan localmente sin pérdida vectorial.';
     renderEditorAll();
   }
 
@@ -511,6 +1176,22 @@
     item.h = nh;
     item.x = rc.x - nw / 2;
     item.y = rc.y - nh / 2;
+    if (item.origCover) {
+      const oc = item.origCover;
+      const ocCenter = rotatePoint90(oc.x + oc.w / 2, oc.y + oc.h / 2, oldW, oldH, clockwise);
+      const ocW = oc.h;
+      const ocH = oc.w;
+      item.origCover = {
+        x: ocCenter.x - ocW / 2,
+        y: ocCenter.y - ocH / 2,
+        w: ocW,
+        h: ocH,
+      };
+      if (item.bgMode === 'patch') {
+        item.bgPatchDataUrl = null;
+        item.bgMode = 'solid';
+      }
+    }
   }
 
   function rotatePageBy(pageId, deltaDeg) {
@@ -725,6 +1406,7 @@
     const hasPages = editorState.pages.length > 0 && page;
     els.empty.hidden = Boolean(hasPages);
     els.canvasShell.hidden = !hasPages;
+    els.clearDocBtn.hidden = !hasPages;
     els.searchToggleBtn.disabled = !hasPages;
     els.zoomOutBtn.disabled = !hasPages;
     els.zoomFitBtn.disabled = !hasPages;
@@ -965,18 +1647,43 @@
 
     if (item.kind === 'text') {
       const font = await getMetricsFont(item.fontFamily, item.bold, item.italic);
-      const pad = 2;
-      const lines = wrapTextLines(item.text, item.w - pad * 2, item.fontSize, font);
+      const pad = item.fromDetectedRun ? 0 : 2;
+      const innerW = Math.max(20, item.w - pad * 2);
+      const lines = wrapTextLines(item.text, innerW, item.fontSize, font);
       const asc = font.heightAtSize(item.fontSize, { descender: false });
       const lineH = item.fontSize * 1.25;
       const neededH = Math.max(item.h, pad * 2 + lines.length * lineH);
       item.h = neededH;
 
+      const ls = item.letterSpacing || 0;
+      const align = item.align || 'left';
+      const lineCoords = lines.map((line) => {
+        const lineW = measureTrackedTextWidth(line, item.fontSize, font, ls);
+        let lineX = item.x + pad;
+        if (align === 'center') lineX = item.x + pad + Math.max(0, (innerW - lineW) / 2);
+        else if (align === 'right') lineX = item.x + pad + Math.max(0, innerW - lineW);
+        return { line, lineX, lineW };
+      });
+
       ctx.save();
       ctx.globalAlpha = item.opacity ?? 1;
-      if (item.opaqueBg) {
-        ctx.fillStyle = item.bgColor || '#FFFFFF';
-        ctx.fillRect(item.x, item.y, item.w, item.h);
+      const hasBg = item.opaqueBg && item.bgMode !== 'none';
+      if (hasBg) {
+        const cover = getTextCoverageBox(item, pad, lineCoords, neededH);
+        let drewPatch = false;
+        if (item.bgMode === 'patch' && item.bgPatchDataUrl) {
+          try {
+            const patchImg = await loadImageCached(item.bgPatchDataUrl);
+            ctx.drawImage(patchImg, cover.x, cover.y, cover.w, cover.h);
+            drewPatch = true;
+          } catch {
+            drewPatch = false;
+          }
+        }
+        if (!drewPatch) {
+          ctx.fillStyle = item.bgColor || '#FFFFFF';
+          ctx.fillRect(cover.x, cover.y, cover.w, cover.h);
+        }
       }
 
       if (editorState.editingTextId !== item.id) {
@@ -985,11 +1692,31 @@
         const stack = FONT_CANVAS_MAP[item.fontFamily] || FONT_CANVAS_MAP.helvetica;
         ctx.font = `${style} ${weight} ${item.fontSize}px ${stack}`;
         ctx.fillStyle = item.color || '#1C1C1E';
+        ctx.strokeStyle = item.color || '#1C1C1E';
         ctx.textBaseline = 'alphabetic';
         ctx.textAlign = 'left';
-        lines.forEach((line, idx) => {
+
+        lineCoords.forEach(({ line, lineX, lineW }, idx) => {
           const baselineY = item.y + pad + asc + idx * lineH;
-          ctx.fillText(line, item.x + pad, baselineY);
+          if (line) {
+            if (Math.abs(ls) >= 0.05) {
+              let cursorX = lineX;
+              for (const ch of line) {
+                ctx.fillText(ch, cursorX, baselineY);
+                cursorX += font.widthOfTextAtSize(ch, item.fontSize) + ls;
+              }
+            } else {
+              ctx.fillText(line, lineX, baselineY);
+            }
+          }
+          if (item.underline && line.trim()) {
+            const uy = baselineY + Math.max(1.2, item.fontSize * 0.12);
+            ctx.lineWidth = Math.max(0.8, item.fontSize * 0.07);
+            ctx.beginPath();
+            ctx.moveTo(lineX, uy);
+            ctx.lineTo(lineX + lineW, uy);
+            ctx.stroke();
+          }
         });
       }
       ctx.restore();
@@ -1114,6 +1841,8 @@
     const ta = els.inlineTextarea;
     const scale = cached.scale;
     const stack = FONT_CANVAS_MAP[item.fontFamily] || FONT_CANVAS_MAP.helvetica;
+    const bg = item.opaqueBg ? item.bgColor || '#FFFFFF' : 'rgba(255, 255, 255, 0.94)';
+    const darkBg = item.opaqueBg && isDarkHex(bg);
 
     ta.value = item.text;
     ta.style.left = `${item.x * scale}px`;
@@ -1124,7 +1853,12 @@
     ta.style.fontSize = `${item.fontSize * scale}px`;
     ta.style.fontWeight = item.bold ? '700' : '400';
     ta.style.fontStyle = item.italic ? 'italic' : 'normal';
+    ta.style.textAlign = item.align || 'left';
+    ta.style.textDecoration = item.underline ? 'underline' : 'none';
+    ta.style.letterSpacing = item.letterSpacing ? `${(item.letterSpacing * scale).toFixed(2)}px` : 'normal';
     ta.style.color = item.color || '#1C1C1E';
+    ta.style.background = bg;
+    ta.style.borderColor = darkBg ? '#FFFFFF' : '#1C1C1E';
     ta.hidden = false;
 
     renderOverlayCanvas();
@@ -1257,41 +1991,41 @@
       );
 
       const d = editorState.toolDefaults;
-      const newItem = hitRun
-        ? {
-            id: shared.generateId(),
-            kind: 'text',
-            x: hitRun.x,
-            y: hitRun.y,
-            w: Math.max(90, hitRun.w + 18),
-            h: Math.max(22, hitRun.h + 4),
-            text: hitRun.text,
-            fontFamily: d.fontFamily,
-            bold: d.bold,
-            italic: d.italic,
-            fontSize: Math.max(8, Math.min(36, Math.round(hitRun.fontSize))),
-            color: d.textColor,
-            opaqueBg: true,
-            bgColor: '#FFFFFF',
-            opacity: 1,
-          }
-        : {
-            id: shared.generateId(),
-            kind: 'text',
-            x: pt.x,
-            y: Math.max(0, pt.y - 8),
-            w: Math.min(220, Math.max(110, editorState.cachedPageRender.visualW - pt.x - 16)),
-            h: 26,
-            text: 'Texto nuevo',
-            fontFamily: d.fontFamily,
-            bold: d.bold,
-            italic: d.italic,
-            fontSize: d.fontSize,
-            color: d.textColor,
-            opaqueBg: d.opaqueBg,
-            bgColor: d.bgColor,
-            opacity: 1,
-          };
+      let newItem;
+      if (hitRun) {
+        const aes = await analyzeRunAesthetics(page, hitRun);
+        newItem = {
+          id: shared.generateId(),
+          kind: 'text',
+          fromDetectedRun: true,
+          ...aes,
+          text: hitRun.text,
+          opacity: 1,
+        };
+      } else {
+        newItem = {
+          id: shared.generateId(),
+          kind: 'text',
+          fromDetectedRun: false,
+          x: pt.x,
+          y: Math.max(0, pt.y - 8),
+          w: Math.min(220, Math.max(110, editorState.cachedPageRender.visualW - pt.x - 16)),
+          h: 26,
+          text: 'Texto nuevo',
+          fontFamily: d.fontFamily,
+          bold: d.bold,
+          italic: d.italic,
+          underline: d.underline,
+          align: d.align,
+          letterSpacing: d.letterSpacing,
+          fontSize: d.fontSize,
+          color: d.textColor,
+          opaqueBg: d.opaqueBg,
+          bgMode: d.opaqueBg ? 'solid' : 'none',
+          bgColor: d.bgColor,
+          opacity: 1,
+        };
+      }
 
       page.items.push(newItem);
       startInlineTextEdit(newItem);
@@ -1669,6 +2403,54 @@
       head.innerHTML = `<span class="section-label">${sel ? 'Texto seleccionado' : 'Texto (haz clic en la hoja)'}</span>`;
       sec.appendChild(head);
 
+      if (sel && sel.detectedStyle) {
+        const ds = sel.detectedStyle;
+        const metaBox = document.createElement('div');
+        metaBox.className = 'editor-detected-meta';
+        const tags = [ds.detectedFontName];
+        if (ds.bold) tags.push('Negrita');
+        if (ds.italic) tags.push('Cursiva');
+        if (ds.underline) tags.push('Subrayado');
+        tags.push(`${ds.fontSize} pt`);
+        const infoTop = document.createElement('span');
+        infoTop.textContent = `Detectado: ${tags.join(' · ')}`;
+
+        const infoRow = document.createElement('div');
+        infoRow.className = 'editor-detected-row';
+        const colorSpec = document.createElement('span');
+        const bgDesc =
+          ds.bgMode === 'patch'
+            ? 'fondo degradado / textura'
+            : `<span class="editor-bg-chip" style="background:${ds.bgColor}"></span>${ds.bgColor}`;
+        colorSpec.innerHTML = `<span class="editor-bg-chip" style="background:${ds.color}"></span>${ds.color} sobre ${bgDesc}`;
+
+        const resetFmtBtn = document.createElement('button');
+        resetFmtBtn.type = 'button';
+        resetFmtBtn.className = 'text-btn';
+        resetFmtBtn.textContent = 'Restaurar';
+        resetFmtBtn.title = 'Restaurar formato original detectado';
+        resetFmtBtn.addEventListener('click', () => {
+          sel.fontFamily = ds.fontFamily;
+          sel.bold = ds.bold;
+          sel.italic = ds.italic;
+          sel.underline = ds.underline;
+          sel.align = ds.align;
+          sel.letterSpacing = ds.letterSpacing;
+          sel.fontSize = ds.fontSize;
+          sel.color = ds.color;
+          sel.opaqueBg = ds.opaqueBg;
+          sel.bgMode = ds.bgMode;
+          sel.bgColor = ds.bgColor;
+          sel.bgPatchDataUrl = ds.bgPatchDataUrl;
+          refresh(true);
+        });
+        infoRow.appendChild(colorSpec);
+        infoRow.appendChild(resetFmtBtn);
+        metaBox.appendChild(infoTop);
+        metaBox.appendChild(infoRow);
+        sec.appendChild(metaBox);
+      }
+
       if (sel) {
         const ta = document.createElement('textarea');
         ta.className = 'inspector-textarea';
@@ -1700,8 +2482,11 @@
       );
       sec.appendChild(famField);
 
+      const styleField = document.createElement('div');
+      styleField.className = 'field';
+      styleField.innerHTML = '<span>Estilo</span>';
       const styleRow = document.createElement('div');
-      styleRow.className = 'inspector-row-2';
+      styleRow.className = 'inspector-row-3';
       const boldBtn = document.createElement('button');
       boldBtn.type = 'button';
       boldBtn.className = `inspector-pill-btn${target.bold ? ' is-active' : ''}`;
@@ -1718,28 +2503,75 @@
         target.italic = !target.italic;
         refresh(Boolean(sel));
       });
+      const underBtn = document.createElement('button');
+      underBtn.type = 'button';
+      underBtn.className = `inspector-pill-btn${target.underline ? ' is-active' : ''}`;
+      underBtn.textContent = 'Subrayado';
+      underBtn.addEventListener('click', () => {
+        target.underline = !target.underline;
+        refresh(Boolean(sel));
+      });
       styleRow.appendChild(boldBtn);
       styleRow.appendChild(italBtn);
-      sec.appendChild(styleRow);
+      styleRow.appendChild(underBtn);
+      styleField.appendChild(styleRow);
+      sec.appendChild(styleField);
 
-      sec.appendChild(
-        buildStepper(
-          'Tamaño',
-          `${target.fontSize} pt`,
-          () => {
-            target.fontSize = shared.clampNumber(target.fontSize - 1, 6, 64, 13);
-            refresh(Boolean(sel));
-          },
-          () => {
-            target.fontSize = shared.clampNumber(target.fontSize + 1, 6, 64, 13);
+      const alignField = document.createElement('div');
+      alignField.className = 'field';
+      alignField.innerHTML = '<span>Alineación</span>';
+      alignField.appendChild(
+        buildPills(
+          [
+            ['left', 'Izq.'],
+            ['center', 'Centro'],
+            ['right', 'Der.'],
+          ],
+          target.align || 'left',
+          (v) => {
+            target.align = v;
             refresh(Boolean(sel));
           }
         )
       );
+      sec.appendChild(alignField);
+
+      const metricsRow = document.createElement('div');
+      metricsRow.className = 'inspector-row-2';
+      metricsRow.appendChild(
+        buildStepper(
+          'Tamaño',
+          `${target.fontSize} pt`,
+          () => {
+            target.fontSize = Number(Math.max(6, target.fontSize - 0.5).toFixed(1));
+            refresh(Boolean(sel));
+          },
+          () => {
+            target.fontSize = Number(Math.min(64, target.fontSize + 0.5).toFixed(1));
+            refresh(Boolean(sel));
+          }
+        )
+      );
+      const curTrack = Number((target.letterSpacing || 0).toFixed(1));
+      metricsRow.appendChild(
+        buildStepper(
+          'Espaciado',
+          `${curTrack} pt`,
+          () => {
+            target.letterSpacing = Number(Math.max(-1, curTrack - 0.2).toFixed(1));
+            refresh(Boolean(sel));
+          },
+          () => {
+            target.letterSpacing = Number(Math.min(10, curTrack + 0.2).toFixed(1));
+            refresh(Boolean(sel));
+          }
+        )
+      );
+      sec.appendChild(metricsRow);
 
       const cField = document.createElement('div');
       cField.className = 'field';
-      cField.innerHTML = '<span>Color</span>';
+      cField.innerHTML = '<span>Color de texto</span>';
       cField.appendChild(
         buildSwatchRow(sel ? sel.color : d.textColor, (hex) => {
           if (sel) sel.color = hex;
@@ -1749,12 +2581,52 @@
       );
       sec.appendChild(cField);
 
-      sec.appendChild(
-        buildSwitch('Cubrir texto detrás (fondo blanco)', target.opaqueBg, (checked) => {
-          target.opaqueBg = checked;
-          refresh(Boolean(sel));
-        })
-      );
+      if (sel) {
+        const bgModeField = document.createElement('div');
+        bgModeField.className = 'field';
+        bgModeField.innerHTML = '<span>Fondo detrás del texto</span>';
+        const curBgMode = !sel.opaqueBg || sel.bgMode === 'none' ? 'none' : sel.bgMode === 'patch' && sel.bgPatchDataUrl ? 'patch' : 'solid';
+        const bgOpts = sel.bgPatchDataUrl
+          ? [
+              ['patch', 'Parche'],
+              ['solid', 'Sólido'],
+              ['none', 'Sin fondo'],
+            ]
+          : [
+              ['solid', 'Sólido'],
+              ['none', 'Sin fondo'],
+            ];
+        bgModeField.appendChild(
+          buildPills(bgOpts, curBgMode, (v) => {
+            sel.opaqueBg = v !== 'none';
+            sel.bgMode = v;
+            refresh(true);
+          })
+        );
+        sec.appendChild(bgModeField);
+
+        if (sel.opaqueBg && sel.bgMode !== 'none' && sel.bgMode !== 'patch') {
+          const bgCField = document.createElement('div');
+          bgCField.className = 'field';
+          bgCField.innerHTML = '<span>Color de fondo</span>';
+          bgCField.appendChild(
+            buildSwatchRow(sel.bgColor || '#FFFFFF', (hex) => {
+              sel.bgColor = hex;
+              sel.bgMode = 'solid';
+              refresh(true);
+            })
+          );
+          sec.appendChild(bgCField);
+        }
+      } else {
+        sec.appendChild(
+          buildSwitch('Cubrir texto detrás (fondo)', target.opaqueBg, (checked) => {
+            target.opaqueBg = checked;
+            target.bgMode = checked ? 'solid' : 'none';
+            refresh(false);
+          })
+        );
+      }
 
       els.inspector.appendChild(sec);
     }
@@ -2398,36 +3270,26 @@
     }
   }
 
-  function applySearchReplacement(match, findStr, replaceStr, matchCase) {
+  async function applySearchReplacement(match, findStr, replaceStr, matchCase) {
     const page = editorState.pages.find((p) => p.id === match.pageId);
     if (!page) return;
     const re = new RegExp(findStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), matchCase ? 'g' : 'gi');
     const updatedText = match.text.replace(re, replaceStr);
+    const aes = await analyzeRunAesthetics(page, match);
     page.items.push({
       id: shared.generateId(),
       kind: 'text',
-      x: match.x,
-      y: match.y,
-      w: Math.max(match.w + 16, 80),
-      h: Math.max(match.h + 2, 18),
+      fromDetectedRun: true,
+      ...aes,
       text: updatedText,
-      fontFamily: 'helvetica',
-      bold: false,
-      italic: false,
-      fontSize: Math.max(8, Math.min(36, Math.round(match.fontSize))),
-      color: '#1C1C1E',
-      opaqueBg: true,
-      bgColor: '#FFFFFF',
       opacity: 1,
     });
   }
 
-  function replaceCurrentMatch() {
+  async function replaceCurrentMatch() {
     const m = editorState.searchMatches[editorState.activeMatchIndex];
     const findStr = els.findInput.value;
     if (!m || !findStr) return;
-    applySearchReplacement(m, findStr, els.replaceInput.value, els.searchCaseInput.checked);
-    pushHistorySnapshot();
     editorState.searchMatches.splice(editorState.activeMatchIndex, 1);
     if (editorState.activeMatchIndex >= editorState.searchMatches.length) {
       editorState.activeMatchIndex = editorState.searchMatches.length - 1;
@@ -2436,22 +3298,27 @@
     els.searchCount.textContent = total ? `${editorState.activeMatchIndex + 1} / ${total}` : '0 / 0';
     els.replaceOneBtn.disabled = total === 0;
     els.replaceAllBtn.disabled = total === 0;
+    await applySearchReplacement(m, findStr, els.replaceInput.value, els.searchCaseInput.checked);
+    pushHistorySnapshot();
     renderOverlayCanvas();
     renderInteractionHandles();
     renderThumbsPanel();
   }
 
-  function replaceAllMatches() {
+  async function replaceAllMatches() {
     const findStr = els.findInput.value;
     if (!editorState.searchMatches.length || !findStr) return;
     const rep = els.replaceInput.value;
     const mc = els.searchCaseInput.checked;
-    editorState.searchMatches.forEach((m) => applySearchReplacement(m, findStr, rep, mc));
+    const pending = editorState.searchMatches.slice();
     editorState.searchMatches = [];
     editorState.activeMatchIndex = -1;
     els.searchCount.textContent = '0 / 0';
     els.replaceOneBtn.disabled = true;
     els.replaceAllBtn.disabled = true;
+    for (const m of pending) {
+      await applySearchReplacement(m, findStr, rep, mc);
+    }
     pushHistorySnapshot();
     renderOverlayCanvas();
     renderInteractionHandles();
@@ -2635,37 +3502,101 @@
         font = await outDoc.embedFont(getStandardFontEnum(item.fontFamily, item.bold, item.italic));
         fontCache.set(fKey, font);
       }
-      const pad = 2;
-      const lines = wrapTextLines(item.text, item.w - pad * 2, item.fontSize, font);
+      const pad = item.fromDetectedRun ? 0 : 2;
+      const innerW = Math.max(20, item.w - pad * 2);
+      const lines = wrapTextLines(item.text, innerW, item.fontSize, font);
       const asc = font.heightAtSize(item.fontSize, { descender: false });
       const lineH = item.fontSize * 1.25;
       const boxH = Math.max(item.h, pad * 2 + lines.length * lineH);
+      const ls = item.letterSpacing || 0;
+      const align = item.align || 'left';
 
-      if (item.opaqueBg) {
-        const bgPt = shared.visualToPdfPoint(item.x, visualH - (item.y + boxH), pageBox, totalRot);
-        pdfPage.drawRectangle({
-          x: bgPt.x,
-          y: bgPt.y,
-          width: item.w,
-          height: boxH,
-          color: toColor(item.bgColor || '#FFFFFF'),
-          rotate: degrees(bgPt.rotateDeg),
-        });
+      const lineCoords = lines.map((line) => {
+        const lineW = measureTrackedTextWidth(line, item.fontSize, font, ls);
+        let lineX = item.x + pad;
+        if (align === 'center') lineX = item.x + pad + Math.max(0, (innerW - lineW) / 2);
+        else if (align === 'right') lineX = item.x + pad + Math.max(0, innerW - lineW);
+        return { line, lineX, lineW };
+      });
+
+      const hasBg = item.opaqueBg && item.bgMode !== 'none';
+      if (hasBg) {
+        const cover = getTextCoverageBox(item, pad, lineCoords, boxH);
+        const bgPt = shared.visualToPdfPoint(cover.x, visualH - (cover.y + cover.h), pageBox, totalRot);
+        let drewPatch = false;
+        if (item.bgMode === 'patch' && item.bgPatchDataUrl) {
+          try {
+            let patchEmb = imageCache.get(item.bgPatchDataUrl);
+            if (!patchEmb) {
+              const pBytes = await dataUrlToBytes(item.bgPatchDataUrl);
+              patchEmb = await outDoc.embedPng(pBytes);
+              imageCache.set(item.bgPatchDataUrl, patchEmb);
+            }
+            pdfPage.drawImage(patchEmb, {
+              x: bgPt.x,
+              y: bgPt.y,
+              width: cover.w,
+              height: cover.h,
+              rotate: degrees(bgPt.rotateDeg),
+            });
+            drewPatch = true;
+          } catch {
+            drewPatch = false;
+          }
+        }
+        if (!drewPatch) {
+          pdfPage.drawRectangle({
+            x: bgPt.x,
+            y: bgPt.y,
+            width: cover.w,
+            height: cover.h,
+            color: toColor(item.bgColor || '#FFFFFF'),
+            rotate: degrees(bgPt.rotateDeg),
+          });
+        }
       }
 
       const txtColor = toColor(item.color || '#1C1C1E');
-      lines.forEach((line, idx) => {
+      lineCoords.forEach(({ line, lineX, lineW }, idx) => {
         if (!line) return;
         const baselineFromTop = item.y + pad + asc + idx * lineH;
-        const pt = shared.visualToPdfPoint(item.x + pad, visualH - baselineFromTop, pageBox, totalRot);
-        pdfPage.drawText(line, {
-          x: pt.x,
-          y: pt.y,
-          size: item.fontSize,
-          font,
-          color: txtColor,
-          rotate: degrees(pt.rotateDeg),
-        });
+        if (Math.abs(ls) >= 0.05) {
+          let cursorX = lineX;
+          for (const ch of line) {
+            const pt = shared.visualToPdfPoint(cursorX, visualH - baselineFromTop, pageBox, totalRot);
+            pdfPage.drawText(ch, {
+              x: pt.x,
+              y: pt.y,
+              size: item.fontSize,
+              font,
+              color: txtColor,
+              rotate: degrees(pt.rotateDeg),
+            });
+            cursorX += font.widthOfTextAtSize(ch, item.fontSize) + ls;
+          }
+        } else {
+          const pt = shared.visualToPdfPoint(lineX, visualH - baselineFromTop, pageBox, totalRot);
+          pdfPage.drawText(line, {
+            x: pt.x,
+            y: pt.y,
+            size: item.fontSize,
+            font,
+            color: txtColor,
+            rotate: degrees(pt.rotateDeg),
+          });
+        }
+
+        if (item.underline && line.trim()) {
+          const uY = baselineFromTop + Math.max(1.2, item.fontSize * 0.12);
+          const u1 = shared.visualToPdfPoint(lineX, visualH - uY, pageBox, totalRot);
+          const u2 = shared.visualToPdfPoint(lineX + lineW, visualH - uY, pageBox, totalRot);
+          pdfPage.drawLine({
+            start: { x: u1.x, y: u1.y },
+            end: { x: u2.x, y: u2.y },
+            thickness: Math.max(0.8, item.fontSize * 0.07),
+            color: txtColor,
+          });
+        }
       });
     }
   }
@@ -2786,6 +3717,7 @@
 
     els.emptyUploadBtn.addEventListener('click', () => els.fileInput.click());
     els.addFileBtn.addEventListener('click', () => els.fileInput.click());
+    els.clearDocBtn.addEventListener('click', clearDocument);
     els.startBlankBtn.addEventListener('click', resetDocumentWithBlank);
     els.addBlankBtn.addEventListener('click', () => insertBlankPageAfter(editorState.activePageId));
     els.dismissErrorBtn.addEventListener('click', clearError);
@@ -3024,6 +3956,8 @@
       }
     },
     getState: () => editorState,
+    clearDocument,
+    analyzeRunAesthetics,
     selectTool,
     openSignatureModal,
     insertQuickStamp,

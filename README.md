@@ -17,10 +17,10 @@ Aplicación web estática (HTML, CSS y JavaScript puro, sin paso de compilación
 - **Exportación avanzada 100 % local**: Nombre de archivo editable (`Documento_Unido.pdf`), opción para uniformar páginas heterogéneas a formato A4 y numeración automática al pie.
 
 ### 3. Editar PDF
-- **Edición y añadido de texto**: Clic en el lienzo para insertar texto o clic sobre líneas existentes del PDF para editarlas/reemplazarlas con cobertura blanca opaca opcional, tipografía (`Helvetica`, `Times`, `Courier`), negrita, cursiva, tamaño y color.
+- **Edición y añadido de texto con detección estética automática**: Clic en el lienzo para insertar texto o clic sobre líneas existentes del PDF para detectar automáticamente tipografía (`Helvetica`/`Arial`, `Times`, `Courier`), peso (`Negrita`), inclinación (`Cursiva`), subrayado, alineación (`Izquierda`, `Centro`, `Derecha`), tamaño en `pt`, espaciado entre caracteres, color exacto de tinta y fondo original (color sólido o parche degradado/textura preservando el diseño), con botón para restaurar el formato detectado y botón **Eliminar PDF** para reiniciar y cargar otro archivo.
 - **Firmas, imágenes y sellos**: Modal multipestaña para **Dibujar** firma, **Escribir** firma tipográfica o **Subir imagen**, además de sellos rápidos (`APROBADO`, `BORRADOR`, `REVISADO` o personalizado con fecha).
 - **Anotaciones, formas, blanqueado y enlaces**: `Resaltar`, `Subrayar`, `Tachar`, `Lápiz`, `Marcador`, `Rectángulo`, `Elipse`, `Línea`, `Flecha`, marcas `✓`/`✕`, `Blanquear` opaco y enlaces reales (`/Link` a URL, correo o página).
-- **Buscar y reemplazar + gestión de páginas**: Búsqueda en todas las páginas, reemplazo unitario o masivo, `Deshacer`/`Rehacer` (`Ctrl+Z`/`Ctrl+Y`), rotación `±90°`, insertar página en blanco, duplicar, reordenar y eliminar páginas.
+- **Buscar y reemplazar + gestión de páginas**: Búsqueda en todas las páginas, reemplazo unitario o masivo respetando la tipografía y fondo originales, `Deshacer`/`Rehacer` (`Ctrl+Z`/`Ctrl+Y`), rotación `±90°`, insertar página en blanco, duplicar, reordenar y eliminar páginas.
 
 ## Estructura del proyecto
 
