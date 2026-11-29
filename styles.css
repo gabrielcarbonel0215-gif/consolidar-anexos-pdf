@@ -58,6 +58,233 @@ body {
   background: rgba(60, 60, 67, 0.35);
 }
 
+/* Pantalla inicial con opción en forma de Polaroid */
+.launcher-screen[hidden],
+.workspace[hidden] {
+  display: none;
+}
+
+.launcher-screen {
+  min-height: 100vh;
+  width: 100%;
+  background: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+}
+
+.launcher-inner {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+}
+
+.launcher-header {
+  text-align: center;
+}
+
+.launcher-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.launcher-subtitle {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.polaroid-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 24px;
+}
+
+.polaroid-card {
+  width: 264px;
+  padding: 14px 14px 18px;
+  border: none;
+  border-radius: 16px;
+  background: var(--bg-panel);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.06),
+    0 1px 4px rgba(0, 0, 0, 0.04),
+    0 0 0 1px rgba(60, 60, 67, 0.08);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+}
+
+.polaroid-card:hover {
+  transform: translateY(-4px);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.09),
+    0 2px 6px rgba(0, 0, 0, 0.05),
+    0 0 0 1px rgba(60, 60, 67, 0.12);
+}
+
+.polaroid-card:active {
+  transform: translateY(-1px) scale(0.985);
+}
+
+.polaroid-card:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 4px;
+}
+
+.polaroid-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 0.94;
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  border: 1px solid rgba(60, 60, 67, 0.07);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.polaroid-sheet-back {
+  position: absolute;
+  width: 126px;
+  height: 158px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(60, 60, 67, 0.1);
+  transform: translate(12px, -6px) rotate(4deg);
+}
+
+.polaroid-sheet-front {
+  position: relative;
+  width: 128px;
+  height: 162px;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid rgba(60, 60, 67, 0.14);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.polaroid-card:hover .polaroid-sheet-front {
+  transform: translateY(-2px);
+}
+
+.polaroid-stamp {
+  align-self: flex-end;
+  padding: 2px 5px;
+  border: 1px solid var(--text-primary);
+  background: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.polaroid-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.p-line {
+  display: block;
+  height: 4px;
+  width: 100%;
+  border-radius: 2px;
+  background: #e5e5ea;
+}
+
+.p-line-short {
+  width: 48%;
+  background: #d1d1d6;
+}
+
+.p-line-med {
+  width: 74%;
+}
+
+.polaroid-caption {
+  margin-top: 16px;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.polaroid-caption-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.polaroid-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.polaroid-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.polaroid-chevron {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+
+.polaroid-card:hover .polaroid-chevron {
+  transform: translateX(2px);
+  color: var(--text-primary);
+}
+
+.panel-header-row {
+  margin-bottom: 6px;
+}
+
+.back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px 3px 4px;
+  margin-left: -4px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.back-btn:hover {
+  background: var(--bg-control);
+  color: var(--text-primary);
+}
+
 /* Distribución en 3 áreas integradas a pantalla completa */
 .workspace {
   display: grid;

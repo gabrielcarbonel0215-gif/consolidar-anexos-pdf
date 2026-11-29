@@ -38,6 +38,11 @@
 
   // Referencias DOM
   const els = {
+    launcherScreen: document.getElementById('launcher-screen'),
+    workspace: document.getElementById('workspace'),
+    openAnexosBtn: document.getElementById('open-anexos-btn'),
+    backToHomeBtn: document.getElementById('back-to-home-btn'),
+
     dropzone: document.getElementById('dropzone'),
     fileInput: document.getElementById('file-input'),
     emptyUploadBtn: document.getElementById('empty-upload-btn'),
@@ -1275,7 +1280,50 @@
     });
   }
 
+  function showScreen(screenName, updateHistory = true) {
+    const isWorkspace = screenName === 'anexos';
+    els.launcherScreen.hidden = isWorkspace;
+    els.workspace.hidden = !isWorkspace;
+
+    if (updateHistory) {
+      const targetUrl = isWorkspace
+        ? '#anexos'
+        : window.location.pathname + window.location.search;
+      if (window.history && typeof window.history.pushState === 'function') {
+        window.history.pushState({ screen: screenName }, '', targetUrl);
+      } else if (isWorkspace) {
+        window.location.hash = '#anexos';
+      }
+    }
+
+    if (isWorkspace && getActiveItem()) {
+      window.requestAnimationFrame(() => {
+        state.cachedPageRender = null;
+        renderPreview();
+      });
+    }
+  }
+
   function bindEvents() {
+    els.openAnexosBtn.addEventListener('click', () => showScreen('anexos', true));
+    els.backToHomeBtn.addEventListener('click', () => showScreen('home', true));
+
+    window.addEventListener('popstate', () => {
+      showScreen(window.location.hash === '#anexos' ? 'anexos' : 'home', false);
+    });
+
+    els.launcherScreen.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+      e.preventDefault();
+    });
+
+    els.launcherScreen.addEventListener('drop', (e) => {
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      showScreen('anexos', true);
+      handleFiles(e.dataTransfer.files);
+    });
+
     els.fileInput.addEventListener('change', (e) => {
       handleFiles(e.target.files);
       e.target.value = '';
@@ -1442,4 +1490,5 @@
   syncSettingsUI();
   bindEvents();
   renderAll();
+  showScreen(window.location.hash === '#anexos' ? 'anexos' : 'home', false);
 })();

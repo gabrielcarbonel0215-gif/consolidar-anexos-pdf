@@ -15,11 +15,56 @@
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 </head>
 <body>
-  <div class="workspace" id="workspace">
+  <!-- PANTALLA INICIAL DE OPCIONES (POLAROID) -->
+  <section class="launcher-screen" id="launcher-screen" aria-label="Selector de herramientas">
+    <div class="launcher-inner">
+      <header class="launcher-header">
+        <h1 class="launcher-title">Documentos</h1>
+        <p class="launcher-subtitle">Procesamiento local en tu navegador</p>
+      </header>
+
+      <div class="polaroid-grid">
+        <button type="button" class="polaroid-card" id="open-anexos-btn">
+          <div class="polaroid-frame" aria-hidden="true">
+            <div class="polaroid-sheet-back"></div>
+            <div class="polaroid-sheet-front">
+              <span class="polaroid-stamp">Anexo 1.A</span>
+              <div class="polaroid-lines">
+                <span class="p-line p-line-short"></span>
+                <span class="p-line"></span>
+                <span class="p-line"></span>
+                <span class="p-line p-line-med"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="polaroid-caption">
+            <div class="polaroid-caption-text">
+              <span class="polaroid-title">Anexos PDF</span>
+              <span class="polaroid-desc">Rotular primera página y consolidar</span>
+            </div>
+            <svg class="icon-16 polaroid-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <div class="workspace" id="workspace" hidden>
     <!-- COLUMNA IZQUIERDA: CARGA, LISTA REORDENABLE Y AJUSTES DEL RÓTULO -->
     <aside class="panel-left" aria-label="Archivos y configuración del rótulo">
       <div class="panel-header">
-        <h1 class="panel-title">Rotulador de Anexos</h1>
+        <div class="panel-header-row">
+          <button type="button" class="back-btn" id="back-to-home-btn" title="Volver al inicio">
+            <svg class="icon-14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M8.75 3L4.75 7L8.75 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Inicio</span>
+          </button>
+        </div>
+        <h2 class="panel-title">Rotulador de Anexos</h2>
         <p class="panel-subtitle">Procesamiento 100 % local en tu navegador</p>
       </div>
 
