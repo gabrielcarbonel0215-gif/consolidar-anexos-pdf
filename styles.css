@@ -2634,6 +2634,43 @@ body {
   margin-bottom: 10px;
 }
 
+@media (max-width: 1260px) {
+  .editor-topbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .editor-topbar-left,
+  .editor-topbar-right {
+    gap: 6px;
+  }
+
+  .editor-doc-meta {
+    display: none;
+  }
+
+  .editor-tool-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .editor-topbar {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 7px 12px;
+    row-gap: 6px;
+  }
+
+  .editor-tools {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+    overflow-x: auto;
+  }
+}
+
 @media (max-width: 980px) {
   .editor-body {
     grid-template-columns: 1fr;

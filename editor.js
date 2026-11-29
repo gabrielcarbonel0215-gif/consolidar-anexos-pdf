@@ -639,9 +639,26 @@
     ctx.drawImage(cached.canvas, 0, 0);
   }
 
+  function syncDocumentSummary() {
+    const page = getActivePage();
+    const hasPages = editorState.pages.length > 0 && page;
+    if (!hasPages) {
+      els.docMeta.textContent = 'Sin documento';
+      els.exportSummary.textContent = '0 páginas · 0 ediciones';
+      return;
+    }
+    const idx = getActivePageIndex();
+    const totalEdits = editorState.pages.reduce((sum, p) => sum + p.items.length, 0);
+    els.docMeta.textContent = `${editorState.pages.length} ${editorState.pages.length === 1 ? 'pág.' : 'págs.'}`;
+    els.pageIndicator.textContent = `Página ${idx + 1} de ${editorState.pages.length}`;
+    els.exportSummary.textContent = `${editorState.pages.length} ${editorState.pages.length === 1 ? 'página' : 'págs.'} · ${totalEdits} ${totalEdits === 1 ? 'edición' : 'ediciones'}`;
+    els.pageDelBtn.disabled = editorState.pages.length <= 1;
+  }
+
   function renderThumbsPanel() {
     const total = editorState.pages.length;
     els.pageCount.textContent = String(total);
+    syncDocumentSummary();
     els.thumbsList.innerHTML = '';
     if (total === 0) {
       els.thumbsList.appendChild(els.thumbsEmpty);
@@ -713,19 +730,11 @@
     els.zoomFitBtn.disabled = !hasPages;
     els.zoomInBtn.disabled = !hasPages;
     els.downloadBtn.disabled = !hasPages || editorState.isExporting;
+    syncDocumentSummary();
 
     if (!hasPages) {
-      els.docMeta.textContent = 'Sin documento';
-      els.exportSummary.textContent = '0 páginas · 0 ediciones';
       return;
     }
-
-    const idx = getActivePageIndex();
-    const totalEdits = editorState.pages.reduce((sum, p) => sum + p.items.length, 0);
-    els.docMeta.textContent = `${editorState.pages.length} ${editorState.pages.length === 1 ? 'pág.' : 'págs.'}`;
-    els.pageIndicator.textContent = `Página ${idx + 1} de ${editorState.pages.length}`;
-    els.exportSummary.textContent = `${editorState.pages.length} ${editorState.pages.length === 1 ? 'página' : 'págs.'} · ${totalEdits} ${totalEdits === 1 ? 'edición' : 'ediciones'}`;
-    els.pageDelBtn.disabled = editorState.pages.length <= 1;
 
     const mySeq = ++editorState.renderSeq;
     const dims = getPageVisualDims(page);
