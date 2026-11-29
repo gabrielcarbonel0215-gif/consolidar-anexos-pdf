@@ -31,7 +31,7 @@
     pages: [], // { id, type: 'pdf'|'blank', sourceId, srcPageIndex, baseBox, baseRotation, extraRotation, items }
     activePageId: null,
     selectedItemId: null,
-    activeTool: 'select', // 'select'|'text'|'sign'|'image'|'whiteout'|'annotate'|'shape'|'link'
+    activeTool: 'select', // 'select'|'edit-text'|'text'|'sign'|'image'|'whiteout'|'annotate'|'shape'|'link'
     toolDefaults: {
       fontFamily: 'helvetica',
       bold: false,
@@ -1284,10 +1284,10 @@
   function updateInteractionCursor() {
     const t = editorState.activeTool;
     let cursor = 'default';
-    if (t === 'text') cursor = 'text';
+    if (t === 'text' || t === 'edit-text') cursor = 'text';
     else if (t !== 'select') cursor = 'crosshair';
     els.interactionLayer.dataset.cursor = cursor;
-    els.interactionLayer.dataset.showTextHints = t === 'text' ? 'true' : 'false';
+    els.interactionLayer.dataset.showTextHints = t === 'edit-text' ? 'true' : 'false';
   }
 
   async function renderThumbForPage(page, canvas) {
@@ -1779,7 +1779,7 @@
     const runs = await extractPageTextRuns(page);
     const activeMatch = editorState.searchMatches[editorState.activeMatchIndex] || null;
 
-    if (editorState.activeTool === 'text' || editorState.searchMatches.length > 0) {
+    if (editorState.activeTool === 'edit-text' || editorState.searchMatches.length > 0) {
       for (const run of runs) {
         const div = document.createElement('div');
         const isMatch = editorState.searchMatches.some(
@@ -1981,7 +1981,7 @@
       return;
     }
 
-    if (tool === 'text') {
+    if (tool === 'edit-text') {
       const existingText = page.items.find(
         (it) => it.kind === 'text' && pt.x >= it.x && pt.x <= it.x + it.w && pt.y >= it.y && pt.y <= it.y + it.h
       );
@@ -1994,44 +1994,54 @@
       const hitRun = runs.find(
         (r) => pt.x >= r.x - 2 && pt.x <= r.x + r.w + 4 && pt.y >= r.y - 2 && pt.y <= r.y + r.h + 2
       );
+      if (!hitRun) return;
 
-      const d = editorState.toolDefaults;
-      let newItem;
-      if (hitRun) {
-        const aes = await analyzeRunAesthetics(page, hitRun);
-        newItem = {
-          id: shared.generateId(),
-          kind: 'text',
-          fromDetectedRun: true,
-          ...aes,
-          text: hitRun.text,
-          opacity: 1,
-        };
-      } else {
-        newItem = {
-          id: shared.generateId(),
-          kind: 'text',
-          fromDetectedRun: false,
-          x: pt.x,
-          y: Math.max(0, pt.y - 8),
-          w: Math.min(220, Math.max(110, editorState.cachedPageRender.visualW - pt.x - 16)),
-          h: 26,
-          text: 'Texto nuevo',
-          fontFamily: d.fontFamily,
-          bold: d.bold,
-          italic: d.italic,
-          underline: d.underline,
-          align: d.align,
-          letterSpacing: d.letterSpacing,
-          fontSize: d.fontSize,
-          color: d.textColor,
-          opaqueBg: d.opaqueBg,
-          bgMode: d.opaqueBg ? 'solid' : 'none',
-          bgColor: d.bgColor,
-          opacity: 1,
-        };
+      const aes = await analyzeRunAesthetics(page, hitRun);
+      const newItem = {
+        id: shared.generateId(),
+        kind: 'text',
+        fromDetectedRun: true,
+        ...aes,
+        text: hitRun.text,
+        opacity: 1,
+      };
+      page.items.push(newItem);
+      startInlineTextEdit(newItem);
+      return;
+    }
+
+    if (tool === 'text') {
+      const existingText = page.items.find(
+        (it) => it.kind === 'text' && pt.x >= it.x && pt.x <= it.x + it.w && pt.y >= it.y && pt.y <= it.y + it.h
+      );
+      if (existingText) {
+        startInlineTextEdit(existingText);
+        return;
       }
 
+      const d = editorState.toolDefaults;
+      const newItem = {
+        id: shared.generateId(),
+        kind: 'text',
+        fromDetectedRun: false,
+        x: pt.x,
+        y: Math.max(0, pt.y - 8),
+        w: Math.min(220, Math.max(110, editorState.cachedPageRender.visualW - pt.x - 16)),
+        h: 26,
+        text: 'Texto nuevo',
+        fontFamily: d.fontFamily,
+        bold: d.bold,
+        italic: d.italic,
+        underline: d.underline,
+        align: d.align,
+        letterSpacing: d.letterSpacing,
+        fontSize: d.fontSize,
+        color: d.textColor,
+        opaqueBg: d.opaqueBg,
+        bgMode: d.opaqueBg ? 'solid' : 'none',
+        bgColor: d.bgColor,
+        opacity: 1,
+      };
       page.items.push(newItem);
       startInlineTextEdit(newItem);
       return;
